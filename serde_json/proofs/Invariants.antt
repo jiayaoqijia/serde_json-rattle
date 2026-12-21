@@ -1,0 +1,13 @@
+-- Copyright 2026 The serde_json-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from RattleGenerated.Prelude use ThisTarget
+mod invariants {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.serde_json.crate.given {𝓁} as ask
+from Rattle.serde_json.specs use scan, accepts
+from RattleGenerated.Prelude use ◌≡◌
+
+abbrev pub is_valid : ask.is_valid-given
+is_valid = record {
+    loop-b = λ now. scan now.mode now.state now.stack now.b-iterator ≡ accepts now.input.now;
+}

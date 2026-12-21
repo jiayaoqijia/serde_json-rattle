@@ -1,0 +1,15 @@
+{
+  "name": "serde_json-rattle",
+  "owner": {
+    "name": "jiayaoqijia",
+    "url": "https://github.com/jiayaoqijia"
+  },
+  "description": "Validate raw JSON and borrow the exact value using checked Rattle contracts.",
+  "plugins": [
+    {
+      "name": "serde_json-rattle",
+      "source": "./",
+      "description": "Validate raw JSON and borrow the exact value using checked Rattle contracts."
+    }
+  ]
+}

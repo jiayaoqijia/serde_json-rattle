@@ -1,0 +1,227 @@
+// Copyright 2026 The serde_json-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Borrow a single raw JSON value, checking its syntax and UTF-8.
+#![targets("x86_64-linux")]
+#![total]
+
+fn digit(b: u8) -> bool
+    ensures { result ≡ specs.digit b }
+{
+    b >= b'0' && b <= b'9'
+}
+
+fn punctuation(b: u8) -> u8
+    ensures { result ≡ specs.punctuation b }
+{
+    if b == 32 || b == 9 || b == 10 || b == 13 { return 0; }
+    if b == b'[' { return 3; }
+    if b == b'{' { return 4; }
+    if b == b']' { return 5; }
+    if b == b'}' { return 6; }
+    if b == b',' { return 7; }
+    if b == b':' { return 8; }
+    9
+}
+
+fn first(b: u8) -> (u8, u8)
+    ensures { result ≡ specs.first b }
+{
+    if b == b'"' { return (1, 1); }
+    if b == b't' { return (10, 2); }
+    if b == b'f' { return (13, 2); }
+    if b == b'n' { return (17, 2); }
+    if b == b'-' { return (20, 2); }
+    if digit(b) { return (if b == b'0' { 21 } else { 22 }, 2); }
+    (0, punctuation(b))
+}
+
+fn escaped(b: u8) -> bool
+    ensures { result ≡ specs.escaped b }
+{
+    b == 34 || b == 92 || b == b'/' || b == b'b' || b == b'f' ||
+    b == b'n' || b == b'r' || b == b't'
+}
+
+fn hexadecimal(b: u8) -> bool
+    ensures { result ≡ specs.hexadecimal b }
+{
+    digit(b) || (b >= b'A' && b <= b'F') || (b >= b'a' && b <= b'f')
+}
+
+fn quoted(m: u8, b: u8) -> u8
+    ensures { result ≡ specs.quoted m b }
+{
+    if m == 1 {
+        if b < 32 { return 99; }
+        if b == 34 { return 0; }
+        return if b == 92 { 2 } else { 1 };
+    }
+    if m == 2 {
+        if b == b'u' { return 3; }
+        return if escaped(b) { 1 } else { 99 };
+    }
+    if hexadecimal(b) && m < 6 { return m + 1; }
+    if hexadecimal(b) && m == 6 { return 1; }
+    99
+}
+
+fn literal(m: u8, b: u8) -> u8
+    ensures { result ≡ specs.literal m b }
+{
+    if m == 10 && b == b'r' { return 11; }
+    if m == 11 && b == b'u' { return 12; }
+    if (m == 12 || m == 16) && b == b'e' { return 0; }
+    if m == 13 && b == b'a' { return 14; }
+    if m == 14 && b == b'l' { return 15; }
+    if m == 15 && b == b's' { return 16; }
+    if m == 17 && b == b'u' { return 18; }
+    if m == 18 && b == b'l' { return 19; }
+    if m == 19 && b == b'l' { return 0; }
+    99
+}
+
+fn complete(m: u8) -> bool
+    ensures { result ≡ specs.complete m }
+{
+    m == 21 || m == 22 || m == 24 || m == 27
+}
+
+fn figures(m: u8, b: u8) -> u8
+    ensures { result ≡ specs.figures m b }
+{
+    if m == 20 { return if b == b'0' { 21 } else { 22 }; }
+    if m == 22 { return 22; }
+    if m == 23 || m == 24 { return 24; }
+    if m >= 25 && m <= 27 { return 27; }
+    99
+}
+
+fn number(m: u8, b: u8) -> (u8, u8)
+    ensures { result ≡ specs.number m b }
+{
+    if digit(b) { return (figures(m, b), 0); }
+    if (m == 21 || m == 22) && b == b'.' { return (23, 0); }
+    if (m == 21 || m == 22 || m == 24) && (b == b'E' || b == b'e') { return (25, 0); }
+    if m == 25 && (b == b'+' || b == b'-') { return (26, 0); }
+    if complete(m) { return (0, punctuation(b)); }
+    (99, 0)
+}
+
+fn lex(m: u8, b: u8) -> (u8, u8)
+    ensures { result ≡ specs.lex m b }
+{
+    if m == 0 { return first(b); }
+    if m < 10 { return (quoted(m, b), 0); }
+    if m < 20 { return (literal(m, b), 0); }
+    number(m, b)
+}
+
+fn after_value(s: u8) -> u8
+    ensures { result ≡ specs.after_value s }
+{
+    if s == 0 { return 1; }
+    if s == 2 || s == 3 { return 4; }
+    if s == 8 { return 9; }
+    10
+}
+
+fn syntax(s: u8, t: u8) -> u8
+    ensures { result ≡ specs.syntax s t }
+{
+    if t == 0 { return s; }
+    if t == 1 && (s == 5 || s == 6) { return 7; }
+    if t <= 4 { return after_value(s); }
+    if t == 5 && (s == 2 || s == 4) { return 11; }
+    if t == 6 && (s == 5 || s == 9) { return 11; }
+    if t == 7 && s == 4 { return 3; }
+    if t == 7 && s == 9 { return 6; }
+    if t == 8 && s == 7 { return 8; }
+    10
+}
+
+fn advance(s: u8, t: u8, stack: &mut Vec<u8>) -> u8
+    ensures { (result, stack.new) ≡ specs.advance s t stack.old }
+{
+    let k = syntax(s, t);
+    if k == 11 {
+        if stack.is_empty() { return 10; }
+        let i = stack.len() - 1;
+        let parent = stack[i];
+        stack.truncate(i);
+        return parent;
+    }
+    if t == 3 || t == 4 {
+        stack.push(k);
+        return if t == 3 { 2 } else { 5 };
+    }
+    k
+}
+
+pub fn is_valid(input: &str) -> bool
+    ensures { result ≡ specs.accepts input.now }
+{
+    let mut stack = Vec::new();
+    let mut state = 0;
+    let mut mode = 0;
+    for &b in input.as_bytes() {
+        let event = lex(mode, b);
+        mode = event.0;
+        state = advance(state, event.1, &mut stack);
+    }
+    (mode == 0 || complete(mode)) && state == 1 && stack.is_empty()
+}
+
+/// This port reports one error for invalid syntax or a UTF-8 failure.
+#[derive(Clone, Copy, Debug)]
+pub struct Error;
+
+/// A view of the original text, excluding leading and trailing whitespace.
+#[derive(Clone, Copy, Debug)]
+pub struct RawValue<'a> {
+    text: &'a str,
+}
+
+impl<'a> std::marker::Model for RawValue<'a> {
+    ghost Value = { specs.Bytes };
+    ghost RawValue = { λ text. text.now };
+}
+
+impl<'a> RawValue<'a> {
+    pub fn get(&self) -> &'a str
+        ensures { result.now ≡ self.now }
+    {
+        self.text
+    }
+}
+
+/// Check one entire document, including its whitespace, before trimming.
+pub fn from_str(input: &str) -> Result<RawValue<'_>, Error>
+    ensures {
+        elim result [
+          | Ok raw ↦ (specs.accepts input.now ≡ true) × specs.trimmed input.now raw
+          | Err _ ↦ specs.accepts input.now ≡ false
+        ]
+    }
+{
+    if is_valid(input) {
+        Ok(RawValue { text: input.trim() })
+    } else {
+        Err(Error)
+    }
+}
+
+/// Reject ill-formed UTF-8, even inside strings.
+pub fn from_slice(input: &[u8]) -> Result<RawValue<'_>, Error>
+    ensures {
+        elim result [
+          | Ok raw ↦ specs.IsUtf8 input.now × (specs.accepts input.now ≡ true) × specs.trimmed input.now raw
+          | Err _ ↦ ¬ (specs.IsUtf8 input.now × (specs.accepts input.now ≡ true))
+        ]
+    }
+{
+    match std::str::from_utf8(input) {
+        Ok(text) => from_str(text),
+        Err(_) => Err(Error),
+    }
+}

@@ -1,0 +1,124 @@
+-- Copyright 2026 The serde_json-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- A recognizer for RFC 8259 sections 2–8. Consume one byte at a time.
+pub mod Laws
+pub from Rattle.core.specs.Text.Utf8 use IsUtf8
+from Rattle.core.specs.Text.Str.Pattern use Trims
+from Rattle.core.specs.Text.Char use is_whitespace
+from native.List use get_or
+from RattleGenerated.Prelude use
+    Bool, List, [], cond, eqb, false, not, leb, length, ltb, take,
+    true, ℕ, ◌&&◌, ◌++◌, ◌+◌, ◌-◌, ◌∷◌, ◌≡◌, ◌||◌
+
+abbrev pub Bytes : Type 0
+Bytes = List ℕ
+
+abbrev pub trimmed : Bytes → Bytes → Type 0
+trimmed = Trims is_whitespace
+
+-- Each event consists of the next lexical state and a terminal.
+-- 0 silent, 1 string, 2 other scalar, 3 [ 4 { 5 ] 6 } 7 comma 8 colon 9 invalid.
+-- Report a scalar at its first byte. EOF checks completeness separately.
+abbrev pub Event : Type 0
+Event = ℕ × ℕ
+
+abbrev pub digit : ℕ → Bool
+digit b = leb 48 b && leb b 57
+
+abbrev pub space : ℕ → Bool
+space b = eqb b 32 || eqb b 9 || eqb b 10 || eqb b 13
+
+abbrev pub punctuation : ℕ → ℕ
+punctuation b =
+    cond (space b) 0 (cond (eqb b 91) 3 (cond (eqb b 123) 4
+    (cond (eqb b 93) 5 (cond (eqb b 125) 6 (cond (eqb b 44) 7 (cond (eqb b 58) 8 9))))))
+
+abbrev pub first : ℕ → Event
+first b =
+    cond (eqb b 34) (1, 1)
+    (cond (eqb b 116) (10, 2) (cond (eqb b 102) (13, 2) (cond (eqb b 110) (17, 2)
+    (cond (eqb b 45) (20, 2) (cond (digit b) (cond (eqb b 48) 21 22, 2) (0, punctuation b))))))
+
+-- Section 7. Token 1 remains open in state 1, 2 escapes the next byte,
+-- 3..6 each require a hex digit. State 99 is not a valid end state.
+abbrev pub escaped : ℕ → Bool
+escaped b = eqb b 34 || eqb b 92 || eqb b 47 || eqb b 98 || eqb b 102 ||
+            eqb b 110 || eqb b 114 || eqb b 116
+
+abbrev pub hexadecimal : ℕ → Bool
+hexadecimal b = digit b || (leb 65 b && leb b 70) || (leb 97 b && leb b 102)
+
+abbrev pub quoted : ℕ → ℕ → ℕ
+quoted m b =
+    cond (eqb m 1) (cond (ltb b 32) 99 (cond (eqb b 34) 0 (cond (eqb b 92) 2 1)))
+    (cond (eqb m 2) (cond (eqb b 117) 3 (cond (escaped b) 1 99))
+    (cond (hexadecimal b && ltb m 6) (m + 1) (cond (hexadecimal b && eqb m 6) 1 99)))
+
+-- Section 3. Tail bytes for true, false, null.
+abbrev pub literal : ℕ → ℕ → ℕ
+literal m b =
+    cond (eqb m 10 && eqb b 114) 11 (cond (eqb m 11 && eqb b 117) 12
+    (cond ((eqb m 12 || eqb m 16) && eqb b 101) 0
+    (cond (eqb m 13 && eqb b 97) 14 (cond (eqb m 14 && eqb b 108) 15
+    (cond (eqb m 15 && eqb b 115) 16 (cond (eqb m 17 && eqb b 117) 18
+    (cond (eqb m 18 && eqb b 108) 19 (cond (eqb m 19 && eqb b 108) 0 99))))))))
+
+-- Section 6. 20 minus, 21 zero, 22 nonzero integer, 23 decimal point,
+-- 24 fraction, 25 exponent marker, 26 exponent sign, 27 exponent digits.
+abbrev pub complete : ℕ → Bool
+complete m = eqb m 21 || eqb m 22 || eqb m 24 || eqb m 27
+
+abbrev pub figures : ℕ → ℕ → ℕ
+figures m b =
+    cond (eqb m 20) (cond (eqb b 48) 21 22)
+    (cond (eqb m 22) 22 (cond (eqb m 23 || eqb m 24) 24
+    (cond (leb 25 m && leb m 27) 27 99)))
+
+abbrev pub number : ℕ → ℕ → Event
+number m b =
+    cond (digit b) (figures m b, 0)
+    (cond ((eqb m 21 || eqb m 22) && eqb b 46) (23, 0)
+    (cond ((eqb m 21 || eqb m 22 || eqb m 24) && (eqb b 69 || eqb b 101)) (25, 0)
+    (cond (eqb m 25 && (eqb b 43 || eqb b 45)) (26, 0)
+    (cond (complete m) (0, punctuation b) (99, 0)))))
+
+abbrev pub lex : ℕ → ℕ → Event
+lex m b =
+    cond (eqb m 0) (first b)
+    (cond (ltb m 10) (quoted m b, 0)
+    (cond (ltb m 20) (literal m b, 0) (number m b)))
+
+-- Sections 2–5. The continuations describe what is legal after a value.
+-- 0 document start, 1 document end, 2 [ 3 array comma 4 array element
+-- 5 { 6 object comma 7 key 8 colon 9 member 10 invalid 11 pop.
+abbrev pub after_value : ℕ → ℕ
+after_value s =
+    cond (eqb s 0) 1 (cond (eqb s 2 || eqb s 3) 4 (cond (eqb s 8) 9 10))
+
+abbrev pub syntax : ℕ → ℕ → ℕ
+syntax s t =
+    cond (eqb t 0) s
+    (cond (eqb t 1 && (eqb s 5 || eqb s 6)) 7
+    (cond (leb t 4) (after_value s)
+    (cond (eqb t 5 && (eqb s 2 || eqb s 4)) 11
+    (cond (eqb t 6 && (eqb s 5 || eqb s 9)) 11
+    (cond (eqb t 7 && eqb s 4) 3 (cond (eqb t 7 && eqb s 9) 6
+    (cond (eqb t 8 && eqb s 7) 8 10)))))))
+
+abbrev pub advance : ℕ → ℕ → Bytes → ℕ × Bytes
+advance s t stack =
+    let k = syntax s t in
+    let i = length stack - 1 in
+    cond (eqb k 11) (get_or stack i 10, take i stack)
+    (cond (eqb t 3 || eqb t 4) (cond (eqb t 3) 2 5, stack ++ [ k ]) (k, stack))
+
+abbrev pub scan : ℕ → ℕ → Bytes → Bytes → Bool
+scan m s stack [] = (eqb m 0 || complete m) && eqb s 1 && eqb (length stack) 0
+scan m s stack (b ∷ bs) =
+    let event = lex m b in
+    let next = advance s event.1 stack in
+    scan event.0 next.0 next.1 bs
+
+abbrev pub accepts : Bytes → Bool
+accepts = scan 0 0 []

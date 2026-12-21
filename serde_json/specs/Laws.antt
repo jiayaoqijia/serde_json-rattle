@@ -1,0 +1,27 @@
+-- Copyright 2026 The serde_json-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from RattleGenerated.Prelude use Bool, [], true, false, ℕ, ◌&&◌, ◌++◌, ◌∷◌, ◌≡◌, refl
+from Rattle.serde_json.specs use Bytes, accepts, advance, lex, scan, space
+
+-- Arbitrary runs of JSON whitespace may precede any input, even a malformed document.
+abbrev pub padding : Bytes → Bool
+padding [] = true
+padding (b ∷ bs) = space b && padding bs
+
+pub prefix : (ws xs : Bytes) → padding ws ≡ true → accepts (ws ++ xs) ≡ accepts xs
+prefix [] _ _ = refl
+prefix (b ∷ bs) xs h = grind (h, prefix bs xs)
+
+-- A broken escape or literal cannot be repaired by any suffix.
+pub stuck : (b : ℕ) → lex 99 b ≡ (99, 0)
+stuck b = grind
+
+pub irreversible : (xs : Bytes) (s : ℕ) (stack : Bytes) → scan 99 s stack xs ≡ false
+irreversible [] _ _ = refl
+irreversible (b ∷ bs) s stack =
+    let next = advance s 0 stack in
+    grind (stuck b, irreversible bs next.0 next.1)
+
+pub bad_escape : (xs : Bytes) → accepts ([ 34, 92, 120 ] ++ xs) ≡ false
+bad_escape xs = irreversible xs 1 []

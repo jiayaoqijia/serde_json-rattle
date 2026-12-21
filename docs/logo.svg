@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 144 144" role="img" aria-labelledby="title">
+  <title id="title">A check between JSON braces</title>
+  <rect width="144" height="144" rx="32" fill="#122945"/>
+  <g fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M48 27Q35 27 35 40V55Q35 70 22 72Q35 74 35 89V104Q35 117 48 117
+             M96 27Q109 27 109 40V55Q109 70 122 72Q109 74 109 89V104Q109 117 96 117"
+          stroke="#f5fbff" stroke-width="8"/>
+    <path d="M54 73L67 86L91 54" stroke="#69e7c1" stroke-width="10"/>
+  </g>
+</svg>

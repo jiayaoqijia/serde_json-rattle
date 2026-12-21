@@ -1,0 +1,12 @@
+{
+  "name": "serde_json-rattle",
+  "version": "0.1.0",
+  "description": "Validate raw JSON and borrow the exact value using checked Rattle contracts.",
+  "author": {
+    "name": "jiayaoqijia",
+    "url": "https://github.com/jiayaoqijia"
+  },
+  "license": "GPL-3.0-only",
+  "homepage": "https://github.com/jiayaoqijia/serde_json-rattle",
+  "repository": "https://github.com/jiayaoqijia/serde_json-rattle"
+}

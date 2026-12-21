@@ -1,0 +1,32 @@
+// Copyright 2026 The serde_json-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+#![targets("x86_64-linux")]
+
+use serde_json::from_slice;
+
+ghost { from Rattle.serde_json.specs use accepts, trimmed, IsUtf8 };
+
+/// Keep the original spelling, borrowing from the input on success.
+#[total]
+pub fn validated(bytes: &[u8]) -> Option<&str>
+    ensures {
+        elim result [
+          | Some text ↦ IsUtf8 bytes.now × (accepts bytes.now ≡ true) × trimmed bytes.now text.now
+          | None ↦ ¬ (IsUtf8 bytes.now × (accepts bytes.now ≡ true))
+        ]
+    }
+{
+    match from_slice(bytes) {
+        Ok(raw) => Some(raw.get()),
+        Err(_) => None,
+    }
+}
+
+#[unconfined]
+fn main() {
+    let text = validated(b"  {\"price\":1.20e+2,\"paid\":false}\n").unwrap();
+    assert!(text == "{\"price\":1.20e+2,\"paid\":false}");
+    assert!(validated(b"[true,]").is_none());
+    println!("{}", text);
+}
