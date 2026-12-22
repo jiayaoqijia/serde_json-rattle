@@ -1,0 +1,82 @@
+// Copyright 2026 The serde_json-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Read one RFC 8259 number, preserving its spelling and borrowing the suffix.
+#![targets("x86_64-linux")]
+#![total]
+
+fn digit(b: u8) -> bool
+    ensures { result ≡ specs.digit b }
+{
+    b >= b'0' && b <= b'9'
+}
+
+/// A JSON number starts with an ASCII digit or a minus sign.
+pub fn start(b: u8) -> bool
+    ensures { result ≡ specs.start b }
+{
+    b == b'-' || digit(b)
+}
+
+fn alphabet(b: u8) -> bool
+    ensures { result ≡ specs.alphabet b }
+{
+    start(b) || b == b'+' || b == b'.' || b == b'E' || b == b'e'
+}
+
+fn width(input: &[u8]) -> usize
+    ensures bytes { result ≡ specs.width input.now }
+    ensures bound { result ≤ length input.now }
+{
+    let mut i = 0;
+    for &b in input {
+        if !alphabet(b) { return i; }
+        i += 1;
+    }
+    i
+}
+
+fn next(m: u8, b: u8) -> u8
+    ensures { result ≡ specs.next m b }
+{
+    if m == 0 && b == b'-' { return 1; }
+    if digit(b) {
+        if m <= 1 { return if b == b'0' { 2 } else { 3 }; }
+        if m == 3 { return 3; }
+        if m == 4 || m == 5 { return 5; }
+        if m >= 6 && m <= 8 { return 8; }
+        return 9;
+    }
+    if (m == 2 || m == 3) && b == b'.' { return 4; }
+    if (m == 2 || m == 3 || m == 5) && (b == b'E' || b == b'e') { return 6; }
+    if m == 6 && (b == b'+' || b == b'-') { return 7; }
+    9
+}
+
+/// Validate an entire spelling, including exponent and sign placement.
+pub fn valid(input: &[u8]) -> bool
+    ensures syntax { result ≡ specs.valid input.now }
+    ensures nonempty { result ≡ true → 0 < length input.now }
+{
+    let mut m = 0;
+    for &b in input {
+        if !alphabet(b) { return false; }
+        m = next(m, b);
+    }
+    m == 2 || m == 3 || m == 5 || m == 8
+}
+
+/// Examine the maximal run of digits, signs, dots and e/E at the start.
+/// The caller decides which delimiters are legal and handles whitespace.
+pub fn read(input: &[u8]) -> Option<(Vec<u8>, &[u8])>
+    ensures {
+        elim result [
+          | Some p ↦ (specs.read input.now ≡ Some (p.0, p.1.now)) × (length p.1.now < length input.now)
+          | None ↦ specs.read input.now ≡ None
+        ]
+    }
+{
+    let (n, rest) = input.split_at(width(input));
+    if !valid(n) { return None; }
+    Some((n.to_vec(), rest))
+}

@@ -140,7 +140,8 @@ fn syntax(s: u8, t: u8) -> u8
     10
 }
 
-fn advance(s: u8, t: u8, stack: &mut Vec<u8>) -> u8
+/// Apply a grammar terminal to the document state and continuation stack.
+pub fn advance(s: u8, t: u8, stack: &mut Vec<u8>) -> u8
     ensures { (result, stack.new) ≡ specs.advance s t stack.old }
 {
     let k = syntax(s, t);

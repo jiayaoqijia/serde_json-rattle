@@ -1,0 +1,33 @@
+-- Copyright 2026 The serde_json-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from RattleGenerated.Prelude use None, Some, false, true, ◌≡◌
+pub from Rattle.json_codec.specs use Bytes, Tape, write
+from Rattle.json_codec.specs use decode, legal
+from Rattle.json_codec.specs.Laws use readback
+from Rattle.json_shape.specs use syntax, Text
+from Rattle.json_object.specs use normalize
+from Rattle.json_object.specs.Laws use fixed
+
+abbrev pub Valid : Tape → Type 0
+Valid ts = (legal false ts ≡ true) × (syntax ts ≡ true) × Text ts
+
+-- Every value has decoded payloads, exactly one complete document and a
+-- stable sequence of members. This is independent of the wire encoding.
+abbrev pub Canonical : Tape → Type 0
+Canonical ts = Valid ts × (normalize ts ≡ Some ts)
+
+abbrev pub Resolves : Tape → Tape → Type 0
+Resolves tokens v = Valid tokens × (normalize tokens ≡ Some v) × Valid v
+
+abbrev pub Reads : Bytes → Tape → Type 0
+Reads input v = elim (decode input) [ | None ↦ ⊥ | Some ts ↦ Resolves ts v ]
+
+pub stable : (tokens v : Tape) → Resolves tokens v → Canonical v
+stable tokens v ok = (ok.2, fixed tokens v ok.1)
+
+pub unique : (input : Bytes) (v w : Tape) → Reads input v → Reads input w → v ≡ w
+unique input v w x y = grind
+
+pub roundtrip : (v : Tape) → Canonical v → Reads (write v) v
+roundtrip v ok = rw (readback v ok.0.0) (ok.0, ok.1, ok.0)

@@ -1,0 +1,55 @@
+-- Copyright 2026 The serde_json-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- RFC 8259 section 6. The value of a number here is its original spelling.
+pub mod Laws
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, drop, eqb, false, leb, not, take, true,
+    ℕ, ◌&&◌, ◌+◌, ◌∷◌, ◌||◌
+
+abbrev pub Bytes : Type 0
+Bytes = List ℕ
+
+abbrev pub digit : ℕ → Bool
+digit b = leb 48 b && leb b 57
+
+abbrev pub start : ℕ → Bool
+start b = eqb b 45 || digit b
+
+-- A malformed number like 1e+ is a single rejected candidate.
+abbrev pub alphabet : ℕ → Bool
+alphabet b = start b || eqb b 43 || eqb b 46 || eqb b 69 || eqb b 101
+
+abbrev pub boundary : Bytes → Bool
+boundary [] = true
+boundary (b ∷ bs) = not (alphabet b)
+
+abbrev pub width : Bytes → ℕ
+width [] = 0
+width (b ∷ bs) = cond (alphabet b) (1 + width bs) 0
+
+-- States 0 start, 1 minus, 2 zero, 3 nonzero integer, 4 decimal point,
+-- 5 fraction, 6 exponent marker, 7 exponent sign, 8 exponent digits.
+-- State 9 rejects. Only 2, 3, 5 and 8 may terminate a number.
+abbrev pub next : ℕ → ℕ → ℕ
+next m b =
+    cond (eqb m 0 && eqb b 45) 1
+    (cond (digit b)
+        (cond (leb m 1) (cond (eqb b 48) 2 3)
+        (cond (eqb m 3) 3 (cond (eqb m 4 || eqb m 5) 5
+        (cond (leb 6 m && leb m 8) 8 9))))
+    (cond ((eqb m 2 || eqb m 3) && eqb b 46) 4
+    (cond ((eqb m 2 || eqb m 3 || eqb m 5) && (eqb b 69 || eqb b 101)) 6
+    (cond (eqb m 6 && (eqb b 43 || eqb b 45)) 7 9))))
+
+abbrev pub accepts : ℕ → Bytes → Bool
+accepts m [] = eqb m 2 || eqb m 3 || eqb m 5 || eqb m 8
+accepts m (b ∷ bs) = alphabet b && accepts (next m b) bs
+
+abbrev pub valid : Bytes → Bool
+valid = accepts 0
+
+abbrev pub read : Bytes → Option (Bytes × Bytes)
+read input =
+    let n = take (width input) input in
+    cond (valid n) (Some (n, drop (width input) input)) None

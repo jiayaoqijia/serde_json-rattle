@@ -1,0 +1,20 @@
+-- Copyright 2026 The serde_json-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from RattleGenerated.Prelude use ThisTarget
+mod invariants {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.json_text.crate.given {𝓁} as ask
+from Rattle.json_text.specs use body, quote as wire, scan, read as parse
+from RattleGenerated.Prelude use length, ◌++◌, ◌<◌, ◌≡◌
+
+abbrev pub quote : ask.quote-given
+quote = record {
+    loop-b = λ now. now.out ++ body now.b-iterator ≡ wire now.bytes.now;
+}
+
+abbrev pub read : ask.read-given
+read = record {
+    bytes = λ now. (length now.pending.now < length now.input.now) ×
+        (scan now.mode now.code now.out now.pending.now ≡ parse now.input.now);
+    bytes-measure = λ now. length now.pending;
+}

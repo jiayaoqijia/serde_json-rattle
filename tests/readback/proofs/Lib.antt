@@ -1,0 +1,22 @@
+-- Copyright 2026 The serde_json-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from RattleGenerated.Prelude use ThisTarget, Option, None, Some, ◌≡◌
+mod proofs {𝓁} ⦃this_target : ThisTarget⦄ where
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.json_value.specs use Bytes, Tape, Reads, unique
+from Rattle.readback.crate.needs use readback-returns-goal
+from std.Path use ap
+pub ruleset default_tactic = (auto)
+
+pub recover : (input : Bytes) (v : Tape) (result : Option Tape) →
+    Reads input v →
+    elim result [ | Some w ↦ Reads input w | None ↦ (w : Tape) → ¬ Reads input w ] →
+    result ≡ Some v
+recover input v None encoded rejected = absurd (rejected v encoded)
+recover input v (Some w) encoded decoded = ap Some (unique input w v decoded encoded)
+
+pub readback-returns : readback-returns-goal {𝓁}
+readback-returns known =
+    recover known.deref.result.now known.args.value.now known.from_slice.result
+        (grind (auto)) known.from_slice.ensures.value

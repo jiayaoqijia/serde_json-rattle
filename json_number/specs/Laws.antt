@@ -1,0 +1,41 @@
+-- Copyright 2026 The serde_json-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from RattleGenerated.Prelude use
+    Some, [], false, true, length, take, drop, ℕ, ◌++◌, ◌<◌, ◌∷◌, ◌≡◌
+from Rattle.json_number.specs use Bytes, accepts, alphabet, boundary, next, read, start, valid, width
+from native.List use take-append-drop, take_left, drop_left, length-append
+
+pub read_valid : (input n rest : Bytes) → read input ≡ Some (n, rest) → valid n ≡ true
+read_valid input n rest ok = grind
+
+pub split_read : (input n rest : Bytes) → read input ≡ Some (n, rest) → input ≡ n ++ rest
+split_read input n rest ok = grind (take-append-drop (width input) input)
+
+pub nonempty : (n : Bytes) → valid n ≡ true → 0 < length n
+nonempty [] ok = grind
+nonempty (b ∷ bs) ok = grind
+
+pub shorter : (input n rest : Bytes) → read input ≡ Some (n, rest) → length rest < length input
+shorter input n rest ok =
+    grind (length-append, split_read input n rest ok, nonempty n (read_valid input n rest ok))
+
+reject : (xs : Bytes) → accepts 9 xs ≡ false
+reject [] = grind
+reject (b ∷ bs) = grind (reject bs)
+
+pub valid_start : (b : ℕ) (bs : Bytes) → valid (b ∷ bs) ≡ true → start b ≡ true
+valid_start b bs ok = grind (reject bs)
+
+-- No suffix beyond the first non-numeric byte can affect the candidate.
+span : (m : ℕ) (n xs : Bytes) → accepts m n ≡ true → boundary xs ≡ true →
+    width (n ++ xs) ≡ length n
+span m [] [] ok stop = grind
+span m [] (x ∷ xs) ok stop = grind
+span m (b ∷ bs) xs ok stop =
+    let tail : accepts (next m b) bs ≡ true = grind only ok in
+    grind (span (next m b) bs xs tail stop)
+
+pub readback : (n xs : Bytes) → valid n ≡ true → boundary xs ≡ true →
+    read (n ++ xs) ≡ Some (n, xs)
+readback n xs ok stop = grind (span 0 n xs ok stop, take_left n xs, drop_left n xs)

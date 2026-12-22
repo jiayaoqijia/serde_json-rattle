@@ -1,0 +1,7 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+rattle_library(
+    name = "json_value",
+    visibility = ["//visibility:public"],
+    deps = ["@rattle//library/std", "//json_codec", "//json_shape", "//json_object"],
+)

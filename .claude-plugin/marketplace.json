@@ -4,12 +4,12 @@
     "name": "jiayaoqijia",
     "url": "https://github.com/jiayaoqijia"
   },
-  "description": "Validate raw JSON and borrow the exact value using checked Rattle contracts.",
+  "description": "Read and write owned JSON with a checked value round trip, or borrow the original raw text in Rattle.",
   "plugins": [
     {
       "name": "serde_json-rattle",
       "source": "./",
-      "description": "Validate raw JSON and borrow the exact value using checked Rattle contracts."
+      "description": "Read and write owned JSON with a checked value round trip, or borrow the original raw text in Rattle."
     }
   ]
 }

@@ -1,0 +1,9 @@
+-- Copyright 2026 The serde_json-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+from Rattle.core.specs.Lemmas.Auto use auto
+from std.List use append_assoc
+from Rattle.json_text.specs.Laws use readback, shorter
+pub ruleset default_tactic = (auto, append_assoc, readback, shorter)

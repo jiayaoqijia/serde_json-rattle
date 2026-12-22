@@ -1,0 +1,27 @@
+-- Copyright 2026 The serde_json-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from RattleGenerated.Prelude use ThisTarget, false, ◌≡◌, ◌++◌
+mod invariants {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.json_codec.crate.given {𝓁} as ask
+use Rattle.json_codec.specs as codec
+
+abbrev pub strip : ask.strip-given
+strip = record {
+    loop-b = λ now. codec.strip now.rest.now now.b-iterator ≡ codec.strip now.input.now now.word.now;
+}
+
+abbrev pub decode : ask.decode-given
+decode = record {
+    loop-fuel = λ now. codec.collect now.fuel-iterator now.out now.rest.now ≡ codec.decode now.input.now;
+}
+
+abbrev pub encode : ask.encode-given
+encode = record {
+    loop-tok = λ now. now.out ++ codec.write now.tok-iterator ≡ codec.write now.tokens.now;
+}
+
+abbrev pub legal : ask.legal-given
+legal = record {
+    loop-tok = λ now. codec.legal now.number now.tok-iterator ≡ codec.legal false now.tokens.now;
+}

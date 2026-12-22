@@ -1,0 +1,66 @@
+-- Copyright 2026 The serde_json-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from RattleGenerated.Prelude use
+    Bool, None, Option, Some, [], cond, eqb, false, length, not, refl, true, ℕ,
+    ◌++◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≤◌
+from Rattle.json_codec.specs use
+    Bytes, Tape, Token, collect, decode, legal, next, simple, spell, strip, suffix, write
+use Rattle.json_number.specs as num
+use Rattle.json_number.specs.Laws as numbers
+use Rattle.json_text.specs as text
+use Rattle.json_text.specs.Laws as strings
+from native.List use length-append
+from std.List use append-nil, append_assoc
+
+-- The writer never has to add whitespace. In particular no second
+-- numeric lexeme can extend the preceding one.
+pub boundary : (ts : Tape) → legal true ts ≡ true → num.boundary (write ts) ≡ true
+boundary [] ok = refl
+boundary (t ∷ ts) ok = grind
+
+pub literal : (word xs : Bytes) → strip (word ++ xs) word ≡ Some xs
+literal [] xs = refl
+literal (b ∷ bs) xs = grind (literal bs xs)
+
+pub number : (n xs : Bytes) → num.valid n ≡ true → num.boundary xs ≡ true →
+    next (n ++ xs) ≡ Some (48, n, xs)
+number [] xs good stop = grind
+number (b ∷ bs) xs good stop =
+    grind (numbers.valid_start b bs good, numbers.readback (b ∷ bs) xs good stop)
+
+pub string : (s xs : Bytes) → next (text.quote s ++ xs) ≡ Some (34, s, xs)
+string s xs = grind (strings.readback s xs)
+
+pub symbol : (tag : ℕ) (xs : Bytes) → simple tag ≡ true →
+    next (tag ∷ (suffix tag ++ xs)) ≡ Some (tag, [], xs)
+symbol tag xs ok = grind (literal (suffix tag) xs)
+
+pub head : (prev : Bool) (t : Token) (ts : Tape) → legal prev (t ∷ ts) ≡ true →
+    next (write (t ∷ ts)) ≡ Some (t.0, t.1, write ts)
+head prev t ts ok =
+    grind (number t.1 (write ts), boundary ts, string t.1 (write ts),
+        symbol t.0 (write ts))
+
+pub progress : (prev : Bool) (t : Token) (ts : Tape) → legal prev (t ∷ ts) ≡ true →
+    0 < length (spell t)
+progress prev t ts ok = grind (numbers.nonempty t.1)
+
+pub enough : (prev : Bool) (ts : Tape) → legal prev ts ≡ true → length ts ≤ length (write ts)
+enough prev [] ok = omega
+enough prev (t ∷ ts) ok =
+    grind (length-append, progress prev t ts ok, enough (eqb t.0 48) ts)
+
+pub recover : (prev : Bool) (ts out : Tape) (fuel : Bytes) →
+    legal prev ts ≡ true → length ts ≤ length fuel →
+    collect fuel out (write ts) ≡ Some (out ++ ts)
+recover prev [] out [] ok fits = grind (append-nil)
+recover prev [] out (f ∷ fs) ok fits = grind (append-nil)
+recover prev (t ∷ ts) out [] ok fits = absurd omega
+recover prev (t ∷ ts) out (f ∷ fs) ok fits =
+    let tail : legal (eqb t.0 48) ts ≡ true = grind in
+    let ih = recover (eqb t.0 48) ts (out ++ [ t ]) fs tail (grind) in
+    grind (head prev t ts ok, enough prev (t ∷ ts) ok, append_assoc, ih)
+
+pub readback : (ts : Tape) → legal false ts ≡ true → decode (write ts) ≡ Some ts
+readback ts ok = recover false ts [] (write ts) ok (enough false ts ok)

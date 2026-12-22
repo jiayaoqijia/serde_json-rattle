@@ -1,0 +1,19 @@
+-- Copyright 2026 The serde_json-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from RattleGenerated.Prelude use ThisTarget, length, ◌≡◌, ◌+◌
+mod invariants {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.json_number.crate.given {𝓁} as ask
+use Rattle.json_number.specs as number
+
+abbrev pub width : ask.width-given
+width = record {
+    loop-b = λ now.
+        (now.i + number.width now.b-iterator ≡ number.width now.input.now) ×
+        (now.i + length now.b-iterator ≡ length now.input.now);
+}
+
+abbrev pub valid : ask.valid-given
+valid = record {
+    loop-b = λ now. number.accepts now.m now.b-iterator ≡ number.valid now.input.now;
+}

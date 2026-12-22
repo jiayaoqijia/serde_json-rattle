@@ -1,0 +1,110 @@
+// Copyright 2026 The serde_json-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Duplicate object members on a flat JSON token tape. Keys are decoded bytes.
+//! The caller checks syntax and token payloads separately.
+#![targets("x86_64-linux")]
+#![total]
+
+pub type Token = (u8, Vec<u8>);
+
+fn opens(t: u8) -> bool
+    ensures { result ≡ specs.opens t }
+{
+    t == b'[' || t == b'{'
+}
+
+fn closes(t: u8) -> bool
+    ensures { result ≡ specs.closes t }
+{
+    t == b']' || t == b'}'
+}
+
+fn matches(key: &[u8], xs: &[Token]) -> bool
+    ensures { result ≡ specs.matches key.now xs.now }
+{
+    let Some((t, ts)) = xs.split_first() else { return false; };
+    let Some((u, _)) = ts.split_first() else { return false; };
+    t.0 == 34 && u.0 == b':' && t.1.as_slice() == key
+}
+
+// Find the comma before a duplicate or, when search is false, the
+// boundary after a single value. Nested punctuation cannot end the search.
+fn find(search: bool, key: &[u8], xs: &[Token]) -> usize
+    ensures at { result ≡ specs.find search key.now xs.now }
+    ensures bound { result ≤ length xs.now }
+{
+    let mut tail = xs;
+    let mut depth = 0usize;
+    let mut i = 0;
+    for token in xs {
+        let t = token.0;
+        tail = tail.split_at(1).1;
+        if depth == 0 && closes(t) { return if search { xs.len() } else { i }; }
+        if depth == 0 && t == b',' && (!search || matches(key, tail)) { return i; }
+        if opens(t) { depth += 1; }
+        else if depth > 0 && closes(t) { depth -= 1; }
+        i += 1;
+    }
+    i
+}
+
+fn append(out: &mut Vec<Token>, xs: &[Token])
+    ensures { out.new ≡ out.old ++ xs.now }
+{
+    for t in xs {
+        out.push((t.0, t.1.as_slice().to_vec()));
+    }
+}
+
+fn patch(xs: &[Token]) -> Option<Vec<Token>>
+    ensures { result ≡ specs.patch xs.now }
+{
+    let (t, ts) = xs.split_first()?;
+    let (u, body) = ts.split_first()?;
+    if t.0 != 34 || u.0 != b':' { return None; }
+    let at = find(true, &t.1, body);
+    let (before, after) = body.split_at(at);
+    if after.len() < 3 { return None; }
+    let later = after.split_at(3).1;
+    let middle = before.split_at(find(false, b"", before)).1;
+    let (new_value, suffix) = later.split_at(find(false, b"", later));
+    let mut out = Vec::new();
+    append(&mut out, xs.split_at(2).0);
+    append(&mut out, new_value);
+    append(&mut out, middle);
+    append(&mut out, suffix);
+    Some(out)
+}
+
+fn change(xs: &[Token]) -> Option<Vec<Token>>
+    ensures { result ≡ specs.change [] xs.now }
+{
+    let mut tail = xs;
+    let mut out = Vec::new();
+    for t in xs {
+        if let Some(updated) = patch(tail) {
+            append(&mut out, &updated);
+            return Some(out);
+        }
+        out.push((t.0, t.1.as_slice().to_vec()));
+        tail = tail.split_at(1).1;
+    }
+    None
+}
+
+/// Keep the first position of each member and the last value for its key.
+/// The budget counts duplicate replacements, with one final stability check.
+pub fn normalize(tokens: Vec<Token>) -> Option<Vec<Token>>
+    ensures { result ≡ specs.normalize tokens }
+{
+    let mut left = tokens.len();
+    let mut current = tokens;
+    while left > 0 {
+        let Some(next) = change(&current) else { return Some(current); };
+        current = next;
+        left -= 1;
+    }
+    if change(&current).is_none() { return Some(current); }
+    None
+}

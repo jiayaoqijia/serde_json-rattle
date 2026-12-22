@@ -1,0 +1,126 @@
+// Copyright 2026 The serde_json-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Lossless JSON token codec. The document grammar is checked separately.
+#![targets("x86_64-linux")]
+#![total]
+
+pub type Token = (u8, Vec<u8>);
+
+fn space(b: u8) -> bool
+    ensures { result ≡ specs.space b }
+{
+    b == 32 || b == 9 || b == 10 || b == 13
+}
+
+fn simple(b: u8) -> bool
+    ensures { result ≡ specs.simple b }
+{
+    b == b'[' || b == b']' || b == b'{' || b == b'}' || b == b',' ||
+        b == b':' || b == b't' || b == b'f' || b == b'n'
+}
+
+fn suffix(b: u8) -> &'static [u8]
+    ensures { result.now ≡ specs.suffix b }
+{
+    if b == b't' { return b"rue"; }
+    if b == b'f' { return b"alse"; }
+    if b == b'n' { return b"ull"; }
+    b""
+}
+
+fn strip<'a>(input: &'a [u8], word: &[u8]) -> Option<&'a [u8]>
+    ensures {
+        elim result [
+          | Some tail ↦ specs.strip input.now word.now ≡ Some tail.now
+          | None ↦ specs.strip input.now word.now ≡ None
+        ]
+    }
+{
+    let mut rest = input;
+    for &b in word {
+        let (x, xs) = rest.split_first()?;
+        if *x != b { return None; }
+        rest = xs;
+    }
+    Some(rest)
+}
+
+// Zero tags are reserved for a single whitespace byte. They never enter a value.
+fn next(input: &[u8]) -> Option<(u8, Vec<u8>, &[u8])>
+    ensures {
+        elim result [
+          | Some it ↦ specs.next input.now ≡ Some (it.0, it.1, it.2.now)
+          | None ↦ specs.next input.now ≡ None
+        ]
+    }
+{
+    let (&b, rest) = input.split_first()?;
+    if b == 34 {
+        let (s, tail) = json_text::read(input)?;
+        return Some((34, s, tail));
+    }
+    if json_number::start(b) {
+        let (n, tail) = json_number::read(input)?;
+        return Some((48, n, tail));
+    }
+    if space(b) { return Some((0, Vec::new(), rest)); }
+    if !simple(b) { return None; }
+    let tail = strip(rest, suffix(b))?;
+    Some((b, Vec::new(), tail))
+}
+
+pub fn decode(input: &[u8]) -> Option<Vec<Token>>
+    ensures { result ≡ specs.decode input.now }
+{
+    let mut rest = input;
+    let mut out = Vec::new();
+    for &fuel in input {
+        if rest.is_empty() { return Some(out); }
+        let (tag, bytes, tail) = next(rest)?;
+        if tag != 0 { out.push((tag, bytes)); }
+        rest = tail;
+    }
+    if rest.is_empty() { Some(out) } else { None }
+}
+
+fn emit(out: &mut Vec<u8>, tok: &Token)
+    ensures { out.new ≡ out.old ++ specs.spell tok.now }
+{
+    if tok.0 == 34 {
+        let text = json_text::quote(&tok.1);
+        out.extend_from_slice(&text);
+    } else if tok.0 == 48 {
+        out.extend_from_slice(&tok.1);
+    } else {
+        out.push(tok.0);
+        out.extend_from_slice(suffix(tok.0));
+    }
+}
+
+pub fn encode(tokens: &[Token]) -> Vec<u8>
+    ensures { result ≡ specs.write tokens.now }
+{
+    let mut out = Vec::new();
+    for tok in tokens {
+        emit(&mut out, tok);
+    }
+    out
+}
+
+/// Require canonical payloads and rule out adjacent number tokens, which
+/// could otherwise coalesce when whitespace is removed.
+pub fn legal(tokens: &[Token]) -> bool
+    ensures { result ≡ specs.legal false tokens.now }
+{
+    let mut number = false;
+    for tok in tokens {
+        if tok.0 == 48 {
+            if number || !json_number::valid(&tok.1) { return false; }
+        } else if tok.0 != 34 {
+            if !simple(tok.0) || !tok.1.is_empty() { return false; }
+        }
+        number = tok.0 == 48;
+    }
+    true
+}

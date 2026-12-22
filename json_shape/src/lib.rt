@@ -1,0 +1,51 @@
+// Copyright 2026 The serde_json-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Feed decoded tokens to the same grammar as the borrowed raw parser.
+#![targets("x86_64-linux")]
+#![total]
+
+fn terminal(tag: u8) -> u8
+    ensures { result ≡ specs.terminal tag }
+{
+    if tag == 34 { return 1; }
+    if tag == b'[' { return 3; }
+    if tag == b'{' { return 4; }
+    if tag == b']' { return 5; }
+    if tag == b'}' { return 6; }
+    if tag == b',' { return 7; }
+    if tag == b':' { return 8; }
+    2
+}
+
+pub fn syntax(tokens: &[(u8, Vec<u8>)]) -> bool
+    ensures { result ≡ specs.syntax tokens.now }
+{
+    let mut stack = Vec::new();
+    let mut state = 0;
+    for tok in tokens {
+        state = serde_json::advance(state, terminal(tok.0), &mut stack);
+    }
+    state == 1 && stack.is_empty()
+}
+
+fn utf8(bytes: &[u8]) -> bool
+    ensures valid { result ≡ true → specs.IsUtf8 bytes.now }
+    ensures invalid { result ≡ false → ¬ specs.IsUtf8 bytes.now }
+{
+    match std::str::from_utf8(bytes) {
+        Ok(_) => true,
+        Err(_) => false,
+    }
+}
+
+/// Check every decoded payload, including keys and overwritten values.
+pub fn unicode(tokens: &[(u8, Vec<u8>)]) -> bool
+    ensures valid { result ≡ true → specs.Text tokens.now }
+    ensures invalid { result ≡ false → ¬ specs.Text tokens.now }
+{
+    for tok in tokens {
+        if !utf8(&tok.1) { return false; }
+    }
+    true
+}

@@ -1,0 +1,88 @@
+// Copyright 2026 The serde_json-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Owned JSON values. Every constructor checks the document shape and
+//! payloads and normalizes duplicate members before exposing the value.
+#![targets("x86_64-linux")]
+#![total]
+
+use std::marker::Model;
+
+pub type Token = (u8, Vec<u8>);
+
+/// Numbers keep their exact spelling. Strings and keys contain decoded UTF-8.
+/// The flat representation makes traversal and destruction non-recursive.
+#[derive(Drop)]
+pub struct Owned {
+    tape: Vec<Token>,
+    ghost sound: { specs.Canonical tape },
+}
+
+impl Model for Owned {
+    ghost Value = { specs.Tape };
+    ghost Owned = { λ tape. tape };
+}
+
+pub type Value = Owned;
+
+impl Owned {
+    pub fn tokens(&self) -> &[Token]
+        ensures exact { result.now ≡ self.now }
+        ensures sound { specs.Canonical result.now }
+    {
+        &self.tape
+    }
+}
+
+fn valid(tape: &[Token]) -> bool
+    ensures ok { result ≡ true → specs.Valid tape.now }
+    ensures err { result ≡ false → ¬ specs.Valid tape.now }
+{
+    json_codec::legal(tape) && json_shape::syntax(tape) && json_shape::unicode(tape)
+}
+
+/// Build an owned value from decoded tokens. An invalid payload in an
+/// overwritten member is still an error.
+pub fn from_tokens(tokens: Vec<Token>) -> Option<Value>
+    ensures {
+        elim result [
+          | Some v ↦ specs.Resolves tokens v
+          | None ↦ (v : specs.Tape) → ¬ specs.Resolves tokens v
+        ]
+    }
+{
+    if !valid(&tokens) { return None; }
+    let tape = json_object::normalize(tokens)?;
+    if !valid(&tape) { return None; }
+    Some(Owned { tape })
+}
+
+pub fn from_slice(input: &[u8]) -> Option<Value>
+    ensures {
+        elim result [
+          | Some v ↦ specs.Reads input.now v
+          | None ↦ (v : specs.Tape) → ¬ specs.Reads input.now v
+        ]
+    }
+{
+    from_tokens(json_codec::decode(input)?)
+}
+
+pub fn from_str(input: &str) -> Option<Value>
+    ensures {
+        elim result [
+          | Some v ↦ specs.Reads input.now v
+          | None ↦ (v : specs.Tape) → ¬ specs.Reads input.now v
+        ]
+    }
+{
+    from_slice(input.as_bytes())
+}
+
+/// Write compact JSON. Reading these bytes recovers the same owned value.
+pub fn to_vec(value: &Value) -> Vec<u8>
+    ensures exact { result ≡ specs.write value.now }
+    ensures readback { specs.Reads result value.now }
+{
+    json_codec::encode(value.tokens())
+}

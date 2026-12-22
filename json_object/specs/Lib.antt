@@ -1,0 +1,77 @@
+-- Copyright 2026 The serde_json-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Last value wins at the first position of a decoded key. The input
+-- format is the flat token stream from json_codec. Check grammar separately.
+pub mod Laws
+from Prim.Native.Nat use suc, zero
+from Rattle.core.specs.Traits.Cmp use list_eq
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, drop, eqb, false, leb, length, not, take, true,
+    ℕ, ◌&&◌, ◌++◌, ◌+◌, ◌-◌, ◌∷◌, ◌||◌
+
+abbrev pub Bytes : Type 0
+Bytes = List ℕ
+
+abbrev pub Token : Type 0
+Token = ℕ × Bytes
+
+abbrev pub Tape : Type 0
+Tape = List Token
+
+abbrev pub opens : ℕ → Bool
+opens t = eqb t 91 || eqb t 123
+
+abbrev pub closes : ℕ → Bool
+closes t = eqb t 93 || eqb t 125
+
+abbrev pub matches : Bytes → Tape → Bool
+matches key [] = false
+matches key (t ∷ []) = false
+matches key (t ∷ u ∷ rest) = eqb t.0 34 && eqb u.0 58 && list_eq eqb t.1 key
+
+-- A level-zero comma ends a value. In search mode it must also precede
+-- the requested key. Closing the containing object ends the search.
+abbrev pub seek : Bool → Bytes → ℕ → ℕ → Tape → ℕ
+seek search key depth i [] = i
+seek search key depth i (t ∷ ts) =
+    cond (eqb depth 0 && closes t.0) (cond search (i + length (t ∷ ts)) i)
+    (cond (eqb depth 0 && eqb t.0 44 && (not search || matches key ts)) i
+        (seek search key (cond (opens t.0) (depth + 1) (cond (closes t.0) (depth - 1) depth)) (i + 1) ts))
+
+abbrev pub find : Bool → Bytes → Tape → ℕ
+find search key xs = seek search key 0 0 xs
+
+-- xs starts with a key and a colon. Before and later start at the two
+-- values. Keep the other fields in between them and the suffix after both.
+abbrev pub replace : Tape → Tape → Tape → Tape
+replace xs before later =
+    take 2 xs ++ take (find false [] later) later ++
+    drop (find false [] before) before ++ drop (find false [] later) later
+
+abbrev pub patch : Tape → Option Tape
+patch [] = None
+patch (t ∷ []) = None
+patch (t ∷ u ∷ body) =
+    let at = find true t.1 body in
+    cond (eqb t.0 34 && eqb u.0 58 && leb 3 (length body - at))
+        (Some (replace (t ∷ u ∷ body) (take at body) (drop 3 (drop at body)))) None
+
+-- Replace the earliest key with a subsequent definition in its own scope.
+abbrev pub change : Tape → Tape → Option Tape
+change prefix [] = None
+change prefix (t ∷ ts) = elim (patch (t ∷ ts)) [
+    | None ↦ change (prefix ++ [ t ]) ts
+    | Some updated ↦ Some (prefix ++ updated)
+]
+
+-- A fuel limit keeps this operation total even on malformed tapes.
+abbrev pub settle : ℕ → Tape → Option Tape
+settle zero xs = None
+settle (suc k) xs = elim (change [] xs) [
+    | None ↦ Some xs
+    | Some ys ↦ settle k ys
+]
+
+abbrev pub normalize : Tape → Option Tape
+normalize xs = settle (suc (length xs)) xs

@@ -1,0 +1,38 @@
+-- Copyright 2026 The serde_json-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from Rattle.json_text.specs use
+    Bytes, body, control, digit, hex, named, quote, read, scan, simple, spell, step
+from RattleGenerated.Prelude use
+    Some, [], eqb, length, refl, true, ℕ, ◌%◌, ◌++◌, ◌/◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≤◌
+from std.List use append-nil, append_assoc
+
+pub size : (m code : ℕ) (out input v rest : Bytes) →
+    scan m code out input ≡ Some (v, rest) → length rest < length input
+size m code out [] v rest ok = grind
+size m code out (b ∷ bs) v rest ok =
+    let s = step m code b out in
+    grind (size s.0 s.1 s.2 bs v rest)
+
+pub shorter : (input v rest : Bytes) → read input ≡ Some (v, rest) → length rest < length input
+shorter [] v rest ok = grind
+shorter (b ∷ bs) v rest ok = grind (size 0 0 [] bs v rest)
+
+pub nibble : (d : ℕ) → d < 16 → digit (hex d) ≡ d
+nibble d fits = grind
+
+pub read_control : (b : ℕ) (out xs : Bytes) → b < 32 →
+    scan 0 0 out (control b ++ xs) ≡ scan 0 0 (out ++ [ b ]) xs
+read_control b out xs small = grind (nibble (b / 16), nibble (b % 16))
+
+pub one : (b : ℕ) (out xs : Bytes) →
+    scan 0 0 out (spell b ++ xs) ≡ scan 0 0 (out ++ [ b ]) xs
+one b out xs = grind (read_control b out xs)
+
+pub contents : (b out xs : Bytes) →
+    scan 0 0 out (body b ++ xs) ≡ Some (out ++ b, xs)
+contents [] out xs = grind (append-nil)
+contents (x ∷ bs) out xs = grind (append_assoc, one x out (body bs ++ xs), contents bs (out ++ [ x ]) xs)
+
+pub readback : (b xs : Bytes) → read (quote b ++ xs) ≡ Some (b, xs)
+readback b xs = contents b [] xs
