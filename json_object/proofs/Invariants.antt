@@ -1,0 +1,35 @@
+-- Copyright 2026 The serde_json-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from RattleGenerated.Prelude use ThisTarget, length, [], ◌≡◌, ◌≤◌, ◌++◌, ◌+◌
+from Prim.Native.Nat use suc
+mod invariants {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.json_object.crate.given {𝓁} as ask
+use Rattle.json_object.specs as obj
+
+abbrev pub find : ask.find-given
+find = record {
+    loop-token = λ now.
+        (now.tail.now ≡ now.token-iterator) ×
+        (now.i + length now.token-iterator ≡ length now.xs.now) ×
+        (now.depth ≤ now.i) ×
+        (obj.seek now.search now.key.now now.depth now.i now.token-iterator ≡
+            obj.find now.search now.key.now now.xs.now);
+}
+
+abbrev pub append : ask.append-given
+append = record {
+    loop-t = λ now. now.out.old ++ now.t-iterator ≡ now.args.out.old ++ now.xs.now;
+}
+
+abbrev pub change : ask.change-given
+change = record {
+    loop-t = λ now. (now.tail.now ≡ now.t-iterator) ×
+        (obj.change now.out now.t-iterator ≡ obj.change [] now.xs.now);
+}
+
+abbrev pub normalize : ask.normalize-given
+normalize = record {
+    loop-left = λ now. obj.settle (suc now.left) now.current ≡ obj.normalize now.args.tokens;
+    loop-left-measure = λ now. now.left;
+}

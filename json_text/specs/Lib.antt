@@ -1,0 +1,109 @@
+-- Copyright 2026 The serde_json-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- RFC 8259 sections 7 and 8. Non-ASCII source bytes are opaque at this
+-- layer. The enclosing document reader checks their UTF-8 separately.
+pub mod Laws
+pub from Rattle.core.specs.Text.Utf8 use encode
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, eqb, false, leb, length, ltb, true, ℕ,
+    ◌%◌, ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌||◌, ◌∷◌
+
+abbrev pub Bytes : Type 0
+Bytes = List ℕ
+
+-- The short form is preferred for the five named controls.
+abbrev pub hex : ℕ → ℕ
+hex d = cond (ltb d 10) (48 + d) (87 + d)
+
+abbrev pub named : ℕ → ℕ
+named b = cond (eqb b 8) 98 (cond (eqb b 9) 116 (cond (eqb b 10) 110
+    (cond (eqb b 12) 102 (cond (eqb b 13) 114
+    (cond (eqb b 34 || eqb b 92) b 0)))))
+
+abbrev pub control : ℕ → Bytes
+control b = [ 92, 117, 48, 48, hex (b / 16), hex (b % 16) ]
+
+abbrev pub spell : ℕ → Bytes
+spell b = cond (eqb (named b) 0)
+    (cond (ltb b 32) (control b) [ b ]) [ 92, named b ]
+
+abbrev pub body : Bytes → Bytes
+body [] = [ 34 ]
+body (b ∷ bs) = spell b ++ body bs
+
+abbrev pub quote : Bytes → Bytes
+quote bytes = 34 ∷ body bytes
+
+-- A transition gives the next mode, accumulated hexadecimal number and output.
+abbrev pub Step : Type 0
+Step = ℕ × ℕ × Bytes
+
+abbrev pub invalid : Bytes → Step
+invalid out = (99, 0, out)
+
+abbrev pub high : ℕ → Bool
+high n = leb 55296 n && ltb n 56320
+
+abbrev pub low : ℕ → Bool
+low n = leb 56320 n && ltb n 57344
+
+abbrev pub pair : ℕ → ℕ → ℕ
+pair hi lo = 65536 + (hi - 55296) * 1024 + (lo - 56320)
+
+-- A high surrogate must be followed immediately by a second Unicode
+-- escape. In that case n contains both 16-bit units, high first.
+abbrev pub finish : ℕ → Bytes → Step
+finish n out =
+    let hi = n / 65536 in
+    let lo = n % 65536 in
+    cond (high n) (2, n, out)
+    (cond (ltb n 65536)
+        (cond (low n) (invalid out) (0, 0, out ++ encode n))
+        (cond (high hi && low lo) (0, 0, out ++ encode (pair hi lo)) (invalid out)))
+
+abbrev pub digit : ℕ → ℕ
+digit b = cond (leb 48 b && leb b 57) (b - 48)
+    (cond (leb 65 b && leb b 70) (b - 55) (cond (leb 97 b && leb b 102) (b - 87) 16))
+
+-- Modes 4–7 expect one through four remaining hexadecimal digits.
+abbrev pub unicode : ℕ → ℕ → ℕ → Bytes → Step
+unicode m code b out =
+    let d = digit b in
+    let n = 16 * code + d in
+    cond (leb 16 d || leb 268435456 code) (invalid out)
+        (cond (eqb m 4) (finish n out) (m - 1, n, out))
+
+abbrev pub simple : ℕ → ℕ
+simple b = cond (eqb b 98) 8 (cond (eqb b 116) 9 (cond (eqb b 110) 10
+    (cond (eqb b 102) 12 (cond (eqb b 114) 13
+    (cond (eqb b 34 || eqb b 47 || eqb b 92) b 0)))))
+
+abbrev pub escape : ℕ → Bytes → Step
+escape b out = cond (eqb b 117) (7, 0, out)
+    (cond (eqb (simple b) 0) (invalid out) (0, 0, out ++ [ simple b ]))
+
+abbrev pub ordinary : ℕ → Bytes → Step
+ordinary b out = cond (ltb b 32) (invalid out)
+    (cond (eqb b 92) (1, 0, out) (0, 0, out ++ [ b ]))
+
+-- Mode 0 reads ordinary bytes, 1 follows a backslash, and 2 and 3
+-- require backslash and lowercase u respectively after a high surrogate.
+abbrev pub step : ℕ → ℕ → ℕ → Bytes → Step
+step m code b out =
+    cond (eqb m 0) (ordinary b out)
+    (cond (eqb m 1) (escape b out)
+    (cond (eqb m 2) (cond (eqb b 92) (3, code, out) (invalid out))
+    (cond (eqb m 3) (cond (eqb b 117) (7, code, out) (invalid out))
+        (unicode m code b out))))
+
+abbrev pub scan : ℕ → ℕ → Bytes → Bytes → Option (Bytes × Bytes)
+scan m code out [] = None
+scan m code out (b ∷ bs) =
+    let s = step m code b out in
+    cond (eqb m 0 && eqb b 34) (Some (out, bs))
+        (cond (eqb s.0 99) None (scan s.0 s.1 s.2 bs))
+
+abbrev pub read : Bytes → Option (Bytes × Bytes)
+read [] = None
+read (b ∷ bs) = cond (eqb b 34) (scan 0 0 [] bs) None

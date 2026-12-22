@@ -1,0 +1,22 @@
+// Copyright 2026 The serde_json-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+#![targets("x86_64-linux")]
+use json_value::{Value, from_slice, to_vec};
+
+/// No assumptions on the caller's value. Compose the actual API functions.
+#[total]
+pub fn readback(value: &Value) -> Option<Value>
+    ensures { result ≡ Some value.now }
+{
+    let bytes = to_vec(value);
+    from_slice(&bytes)
+}
+
+#[unconfined]
+fn main() {
+    let value = from_slice(br#"{"price":1.20e+2,"paid":true,"paid":false}"#).unwrap();
+    let copy = readback(&value).unwrap();
+    assert!(to_vec(&copy).as_slice() == br#"{"price":1.20e+2,"paid":false}"#);
+    println!("value readback passed");
+}

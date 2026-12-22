@@ -1,0 +1,48 @@
+-- Copyright 2026 The serde_json-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use Option, None, Some, [], length, ℕ, ◌+◌, ◌<◌, ◌≤◌, ◌++◌, ◌∷◌, ◌≡◌
+from Rattle.json_object.specs use Tape, change, settle, normalize, patch
+from native.List use length-take, length-drop, length-append
+
+pub clean : (k : ℕ) (xs s : Tape) → settle k xs ≡ Some s → change [] s ≡ None
+clean zero xs s ok = grind
+clean (suc k) xs s ok = go (change [] xs) (grind) (λ ys. clean k ys s) where
+  go : (step : Option Tape) → change [] xs ≡ step →
+      ((ys : Tape) → settle k ys ≡ Some s → change [] s ≡ None) → change [] s ≡ None
+  go None eq ih = grind only (eq, ok)
+  go (Some ys) eq ih = ih ys (grind only (eq, ok))
+
+pub fixed : (tokens s : Tape) → normalize tokens ≡ Some s → normalize s ≡ Some s
+fixed tokens s ok = grind (clean (suc (length tokens)) tokens s ok)
+
+-- A patch always removes at least the comma, key and colon of a
+-- subsequent definition. This also bounds work on malformed tapes.
+pub patch_shorter : (xs ys : Tape) → patch xs ≡ Some ys → length ys < length xs
+patch_shorter [] ys ok = grind
+patch_shorter (t ∷ []) ys ok = grind
+patch_shorter (t ∷ u ∷ ts) ys ok = grind (length-append, length-take, length-drop)
+
+pub change_shorter : (prefix xs ys : Tape) → change prefix xs ≡ Some ys →
+    length ys < length prefix + length xs
+change_shorter prefix [] ys ok = grind
+change_shorter prefix (t ∷ ts) ys ok =
+    go (patch (t ∷ ts)) (grind) (change_shorter (prefix ++ [ t ]) ts ys) where
+  go : (step : Option Tape) → patch (t ∷ ts) ≡ step →
+      (change (prefix ++ [ t ]) ts ≡ Some ys → length ys < length (prefix ++ [ t ]) + length ts) →
+      length ys < length prefix + length (t ∷ ts)
+  go None eq ih = grind (length-append, ih (grind only (eq, ok)))
+  go (Some zs) eq ih = grind (length-append, patch_shorter (t ∷ ts) zs eq)
+
+-- If all passes failed to stabilize, there were at least that many tokens.
+pub budget : (k : ℕ) (xs : Tape) → settle k xs ≡ None → k ≤ length xs
+budget zero xs ok = grind
+budget (suc k) xs ok = go (change [] xs) (grind) (budget k) where
+  go : (step : Option Tape) → change [] xs ≡ step →
+      ((ys : Tape) → settle k ys ≡ None → k ≤ length ys) → suc k ≤ length xs
+  go None eq ih = grind only (eq, ok)
+  go (Some ys) eq ih = grind (change_shorter [] xs ys eq, ih ys (grind only (eq, ok)))
+
+pub sufficient : (xs : Tape) → ¬ (normalize xs ≡ None)
+sufficient xs failed = grind (budget (suc (length xs)) xs failed)

@@ -1,0 +1,196 @@
+// Copyright 2026 The serde_json-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! One JSON string with a borrowed remainder. Raw UTF-8 validation
+//! belongs to the enclosing document reader.
+#![targets("x86_64-linux")]
+#![total]
+
+fn hex(d: u8) -> u8
+    requires { d < 16 }
+    ensures { result ≡ specs.hex d }
+{
+    if d < 10 { 48 + d } else { 87 + d }
+}
+
+fn named(b: u8) -> u8
+    ensures { result ≡ specs.named b }
+{
+    if b == 8 { return b'b'; }
+    if b == 9 { return b't'; }
+    if b == 10 { return b'n'; }
+    if b == 12 { return b'f'; }
+    if b == 13 { return b'r'; }
+    if b == 34 || b == 92 { return b; }
+    0
+}
+
+fn spell(b: u8, out: &mut Vec<u8>)
+    ensures { out.new ≡ out.old ++ specs.spell b }
+{
+    let short = named(b);
+    if short != 0 {
+        out.push(92);
+        out.push(short);
+    } else if b < 32 {
+        out.extend_from_bytes(b"\\u00");
+        out.push(hex(b / 16));
+        out.push(hex(b % 16));
+    } else {
+        out.push(b);
+    }
+}
+
+/// Serialize a string, preserving all non-ASCII bytes as supplied.
+pub fn quote(bytes: &[u8]) -> Vec<u8>
+    ensures exact { result ≡ specs.quote bytes.now }
+    ensures roundtrip { (xs : specs.Bytes) → specs.read (result ++ xs) ≡ Some (bytes.now, xs) }
+{
+    let mut out = Vec::new();
+    out.push(34);
+    for &b in bytes {
+        spell(b, &mut out);
+    }
+    out.push(34);
+    out
+}
+
+fn emit(n: u32, out: &mut Vec<u8>) -> (u8, u32)
+    requires { n ≤ 1114111 }
+    ensures { let s : specs.Step = (0, 0, out.old ++ specs.encode n) in (result.0, result.1, out.new) ≡ s }
+{
+    if n < 128 {
+        out.push(n as u8);
+    } else {
+        if n < 2048 {
+            out.push(192 + (n / 64) as u8);
+        } else {
+            if n < 65536 {
+                out.push(224 + (n / 4096) as u8);
+            } else {
+                out.push(240 + (n / 262144) as u8);
+                out.push(128 + ((n / 4096) % 64) as u8);
+            }
+            out.push(128 + ((n / 64) % 64) as u8);
+        }
+        out.push(128 + (n % 64) as u8);
+    }
+    (0, 0)
+}
+
+fn high(n: u32) -> bool
+    ensures { result ≡ specs.high n }
+{
+    n >= 0xd800 && n < 0xdc00
+}
+
+fn low(n: u32) -> bool
+    ensures { result ≡ specs.low n }
+{
+    n >= 0xdc00 && n < 0xe000
+}
+
+fn finish(n: u32, out: &mut Vec<u8>) -> (u8, u32)
+    ensures { (result.0, result.1, out.new) ≡ specs.finish n out.old }
+{
+    if high(n) { return (2, n); }
+    if n < 65536 {
+        if low(n) { return (99, 0); }
+        return emit(n, out);
+    }
+    let hi = n / 65536;
+    let lo = n % 65536;
+    if !high(hi) || !low(lo) { return (99, 0); }
+    emit(65536 + (hi - 0xd800) * 1024 + (lo - 0xdc00), out)
+}
+
+fn digit(b: u8) -> u32
+    ensures { result ≡ specs.digit b }
+{
+    if b >= 48 && b <= 57 { return (b - 48) as u32; }
+    if b >= 65 && b <= 70 { return (b - 55) as u32; }
+    if b >= 97 && b <= 102 { return (b - 87) as u32; }
+    16
+}
+
+fn unicode(m: u8, code: u32, b: u8, out: &mut Vec<u8>) -> (u8, u32)
+    requires { 4 ≤ m }
+    ensures { (result.0, result.1, out.new) ≡ specs.unicode m code b out.old }
+{
+    let d = digit(b);
+    if d >= 16 || code >= 0x10000000 { return (99, 0); }
+    let n = code * 16 + d;
+    if m == 4 { return finish(n, out); }
+    (m - 1, n)
+}
+
+fn simple(b: u8) -> u8
+    ensures { result ≡ specs.simple b }
+{
+    if b == b'b' { return 8; }
+    if b == b't' { return 9; }
+    if b == b'n' { return 10; }
+    if b == b'f' { return 12; }
+    if b == b'r' { return 13; }
+    if b == 34 || b == 47 || b == 92 { return b; }
+    0
+}
+
+fn escape(b: u8, out: &mut Vec<u8>) -> (u8, u32)
+    ensures { (result.0, result.1, out.new) ≡ specs.escape b out.old }
+{
+    if b == b'u' { return (7, 0); }
+    let c = simple(b);
+    if c == 0 { return (99, 0); }
+    out.push(c);
+    (0, 0)
+}
+
+fn ordinary(b: u8, out: &mut Vec<u8>) -> (u8, u32)
+    ensures { (result.0, result.1, out.new) ≡ specs.ordinary b out.old }
+{
+    if b < 32 { return (99, 0); }
+    if b == 92 { return (1, 0); }
+    out.push(b);
+    (0, 0)
+}
+
+fn step(m: u8, code: u32, b: u8, out: &mut Vec<u8>) -> (u8, u32)
+    ensures { (result.0, result.1, out.new) ≡ specs.step m code b out.old }
+{
+    if m == 0 { return ordinary(b, out); }
+    if m == 1 { return escape(b, out); }
+    if m == 2 { return if b == 92 { (3, code) } else { (99, 0) }; }
+    if m == 3 { return if b == 117 { (7, code) } else { (99, 0) }; }
+    unicode(m, code, b, out)
+}
+
+/// Decode one complete quoted string starting at the first byte.
+/// A lone or reversed surrogate is an error. Bytes after the closing quote
+/// remain available to the caller.
+pub fn read(input: &[u8]) -> Option<(Vec<u8>, &[u8])>
+    ensures exact {
+        elim result [
+          | Some it ↦ specs.read input.now ≡ Some (it.0, it.1.now)
+          | None ↦ specs.read input.now ≡ None
+        ]
+    }
+    ensures less { (it : _) → result ≡ Some it → length it.1.now < length input.now }
+{
+    let (&open, rest) = input.split_first()?;
+    if open != 34 { return None; }
+    let mut pending = rest;
+    let mut out = Vec::new();
+    let mut mode = 0;
+    let mut code = 0;
+    'bytes: while !pending.is_empty() {
+        let (&b, tail) = pending.split_first()?;
+        if mode == 0 && b == 34 { return Some((out, tail)); }
+        let next = step(mode, code, b, &mut out);
+        mode = next.0;
+        code = next.1;
+        if mode == 99 { return None; }
+        pending = tail;
+    }
+    None
+}

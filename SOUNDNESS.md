@@ -1,6 +1,43 @@
 # Scope of the proof
 
-## Contracts
+## Owned values and readback
+
+The [owned value](json_value/src/lib.rt) has a private token vector and a checked type invariant.
+A token contains a tag and bytes. Delimiters and punctuation preserve the tree shape. Keys and
+string values hold decoded UTF-8. Numeric payloads hold complete decimal lexemes including any
+minus sign, fractional zeros and exponent. Equality means equality of this ordered representation.
+For example `1`, `1.0` and `1e0` are three distinct numeric spellings.
+
+The [formal definitions](json_value/specs/Lib.antt) separate four questions.
+
+1. `Valid` checks payloads, the document grammar and Unicode. Strings are decoded before validation.
+   The [shape checker](json_shape/src/lib.rt) reuses the raw grammar transitions on complete tokens.
+   The [string model](json_text/specs/Lib.antt) rejects lone surrogates. A valid high and low pair
+   produces a single encoded scalar. Numbers use the [section 6 grammar](json_number/specs/Lib.antt).
+2. `Resolves` requires validity before and after [duplicate resolution](json_object/specs/Lib.antt).
+   The algorithm looks for equal decoded names at the same object level, moves the later value to the
+   earlier position and removes the later member. The connection to Rust map insertion is reviewed and
+   tested. The formal [fixed point lemma](json_object/specs/Laws.antt) shows that normalizing a
+   successful result leaves it unchanged. Each replacement shortens the sequence, so the
+   proof of `sufficient` excludes exhaustion of the iteration budget.
+3. `Canonical` requires a valid tape stable under this normalization. Every constructor establishes it.
+   This is an internal invariant, unrelated to any external canonical JSON format.
+4. `Reads` relates bytes to the resolved result of decoding. The two branches of the public reader
+   contract establish that relation on success and exclude every possible result on failure.
+   The relation is single-valued.
+
+The [token lemma](json_codec/specs/Laws.antt) is by induction on a sequence of tokens. The string
+reader recovers the payload before any suffix. The number reader recovers the lexeme before a
+non-numeric boundary. Adjacent number tokens are excluded. The emitted length supplies enough
+iterations for the scanner. Applying this lemma and the fixed point yields `Reads (write v) v` for
+every value satisfying its invariant. A [separate caller](tests/readback/src/main.rt) proves the
+result of composing the actual public functions. No check compares the result with the input at run time.
+
+The theorem includes values constructed from tokens. It gives no inverse property on arbitrary input
+bytes. It makes no claim about numerical equality, object order in other implementations or equality
+of the raw and owned acceptance languages. The view methods in `json_view` are tested separately.
+
+## Raw contracts
 
 The [library](serde_json/src/lib.rt) has no caller precondition on its inputs. In particular, `from_slice` must
 handle arbitrary bytes. `IsUtf8` is the standard library's predicate over byte lists. `accepts` is the
@@ -51,7 +88,7 @@ We have no separate theorem equating the two trim relations on this domain.
 
 ## Comparison and assumptions
 
-The comparison targets the `raw_value` path of
+The original comparison targets the `raw_value` path of
 [serde_json 1.0.157](https://github.com/serde-rs/json/blob/fb0e0849a5f39efdf2847519d762fd130ec9f290/src/de.rs).
 It checks acceptance and raw bytes. It neither proves universal agreement nor compares detailed diagnostics.
 Duplicate names and escaped lone surrogates are possible. Success says nothing about a particular consumer's

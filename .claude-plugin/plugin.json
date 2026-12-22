@@ -1,7 +1,7 @@
 {
   "name": "serde_json-rattle",
-  "version": "0.1.0",
-  "description": "Validate raw JSON and borrow the exact value using checked Rattle contracts.",
+  "version": "0.2.0",
+  "description": "Read and write owned JSON with a checked value round trip, or borrow the original raw text in Rattle.",
   "author": {
     "name": "jiayaoqijia",
     "url": "https://github.com/jiayaoqijia"

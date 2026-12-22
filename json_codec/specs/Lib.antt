@@ -1,0 +1,71 @@
+-- Copyright 2026 The serde_json-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+pub mod Laws
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, eqb, false, leb, length, not, true,
+    ℕ, ◌&&◌, ◌++◌, ◌∷◌, ◌≡◌, ◌||◌
+use Rattle.json_text.specs as text
+use Rattle.json_number.specs as num
+
+abbrev pub Bytes : Type 0
+Bytes = List ℕ
+abbrev pub Token : Type 0
+Token = ℕ × Bytes
+abbrev pub Tape : Type 0
+Tape = List Token
+
+abbrev pub space : ℕ → Bool
+space b = eqb b 32 || eqb b 9 || eqb b 10 || eqb b 13
+
+abbrev pub simple : ℕ → Bool
+simple b = eqb b 91 || eqb b 93 || eqb b 123 || eqb b 125 || eqb b 44 ||
+    eqb b 58 || eqb b 116 || eqb b 102 || eqb b 110
+
+abbrev pub suffix : ℕ → Bytes
+suffix b = cond (eqb b 116) [ 114, 117, 101 ]
+    (cond (eqb b 102) [ 97, 108, 115, 101 ] (cond (eqb b 110) [ 117, 108, 108 ] []))
+
+abbrev pub strip : Bytes → Bytes → Option Bytes
+strip xs [] = Some xs
+strip [] (b ∷ bs) = None
+strip (x ∷ xs) (b ∷ bs) = cond (eqb x b) (strip xs bs) None
+
+abbrev pub decoded : ℕ → Option (Bytes × Bytes) → Option (ℕ × Bytes × Bytes)
+decoded _ None = None
+decoded tag (Some p) = Some (tag, p.0, p.1)
+
+abbrev pub next : Bytes → Option (ℕ × Bytes × Bytes)
+next [] = None
+next (b ∷ bs) =
+    cond (eqb b 34) (decoded 34 (text.read (b ∷ bs)))
+    (cond (num.start b) (decoded 48 (num.read (b ∷ bs)))
+    (cond (space b) (Some (0, [], bs))
+    (cond (simple b)
+        (elim (strip bs (suffix b)) [ | None ↦ None | Some tail ↦ Some (b, [], tail) ]) None)))
+
+abbrev pub collect : Bytes → Tape → Bytes → Option Tape
+collect [] out xs = cond (eqb (length xs) 0) (Some out) None
+collect (f ∷ fuel) out xs =
+    cond (eqb (length xs) 0) (Some out)
+        (elim (next xs) [
+          | None ↦ None
+          | Some it ↦ collect fuel (cond (eqb it.0 0) out (out ++ [ (it.0, it.1) ])) it.2
+        ])
+
+abbrev pub decode : Bytes → Option Tape
+decode xs = collect xs [] xs
+
+abbrev pub spell : Token → Bytes
+spell t = cond (eqb t.0 34) (text.quote t.1)
+    (cond (eqb t.0 48) t.1 (t.0 ∷ suffix t.0))
+
+abbrev pub write : Tape → Bytes
+write [] = []
+write (t ∷ ts) = spell t ++ write ts
+
+abbrev pub legal : Bool → Tape → Bool
+legal prev [] = true
+legal prev (t ∷ ts) =
+    (cond (eqb t.0 48) (not prev && num.valid t.1)
+      (eqb t.0 34 || (simple t.0 && eqb (length t.1) 0))) && legal (eqb t.0 48) ts

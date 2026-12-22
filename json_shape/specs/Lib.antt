@@ -1,0 +1,28 @@
+-- Copyright 2026 The serde_json-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from RattleGenerated.Prelude use
+    Bool, List, [], cond, eqb, length, ℕ, ◌&&◌, ◌∷◌
+from Rattle.serde_json.specs use advance
+pub from Rattle.core.specs.Text.Utf8 use IsUtf8
+
+abbrev pub Tape : Type 0
+Tape = List (ℕ × List ℕ)
+
+abbrev pub terminal : ℕ → ℕ
+terminal tag = cond (eqb tag 34) 1 (cond (eqb tag 91) 3
+    (cond (eqb tag 123) 4 (cond (eqb tag 93) 5
+    (cond (eqb tag 125) 6 (cond (eqb tag 44) 7 (cond (eqb tag 58) 8 2))))))
+
+abbrev pub run : ℕ → List ℕ → Tape → Bool
+run state stack [] = eqb state 1 && eqb (length stack) 0
+run state stack (tok ∷ ts) =
+    let next = advance state (terminal tok.0) stack in
+    run next.0 next.1 ts
+
+abbrev pub syntax : Tape → Bool
+syntax = run 0 []
+
+abbrev pub Text : Tape → Type 0
+Text [] = Unit {0}
+Text (t ∷ ts) = IsUtf8 t.1 × Text ts

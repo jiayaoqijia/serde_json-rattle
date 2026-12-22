@@ -1,4 +1,4 @@
-"""Raw JSON in Rattle, with proofs.
+"""Owned and raw JSON in Rattle, with proofs.
 
 This module finds Rattle by path. Clone
 https://github.com/anthropics/rattle beside this repository, or change the path below.
