@@ -4,6 +4,8 @@
 -- Last value wins at the first position of a decoded key. The input
 -- format is the flat token stream from json_codec. Check grammar separately.
 pub mod Laws
+pub mod Scan
+pub mod Tree
 from Prim.Native.Nat use suc, zero
 from Rattle.core.specs.Traits.Cmp use list_eq
 from RattleGenerated.Prelude use

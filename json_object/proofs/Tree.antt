@@ -1,0 +1,582 @@
+-- Copyright 2026 The serde_json-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Normalizing the tape of a tree gives the tape of `canon` of the tree. Each step
+-- of `change` either finds nothing in a part, or moves a later value of a key to
+-- its first place, which `canon` does not see.
+from Prim.Native.Nat use suc, zero
+from Rattle.core.specs.Traits.Cmp use list_eq
+from Rattle.core.specs.Lemmas.Traits.CmpLists use same_if_list_eq
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, drop, eqb, false, leb, length, not, take, true,
+    ℕ, ◌&&◌, ◌++◌, ◌+◌, ◌-◌, ◌∷◌, ◌||◌, ◌≡◌, ◌<◌, ◌≤◌, ◌⊎◌, inl, inr, refl
+from native.List use lengths, take_left, drop_left
+from std.List use append_assoc, append-nil
+from std.Path use ap, sym, ◌∙◌
+from Rattle.json_object.specs use
+    Bytes, Token, Tape, change, closes, find, matches, normalize, opens, patch, replace, seek, settle
+from Rattle.json_object.specs.Laws use sufficient
+from Rattle.json_object.specs.Tree use
+    Val, atom, arr, obj, Elems, enil, econs, Mems, mnil, mcons, plain, mark, flat, items, more, fields,
+    others, wf, wfe, wfm, haskey, put, dedup, mapp, canon, canone, canonm, single, singlee, singlem
+
+-- ---- Keys
+
+pub key-eq : (a b : Bytes) → list_eq eqb a b ≡ true → a ≡ b
+key-eq a b e = same_if_list_eq eqb a b e (λ x y t. grind only (t))
+
+pub key-refl : (a : Bytes) → list_eq eqb a a ≡ true
+key-refl [] = refl
+key-refl (x ∷ xs) = grind (key-refl xs)
+
+pub key-swap : (a b c : Bytes) → list_eq eqb a b ≡ true → list_eq eqb a c ≡ list_eq eqb b c
+key-swap a b c e = ap (λ z. list_eq eqb z c) (key-eq a b e)
+
+pub key-sym : (a b : Bytes) → list_eq eqb a b ≡ list_eq eqb b a
+key-sym [] [] = refl
+key-sym [] (y ∷ ys) = refl
+key-sym (x ∷ xs) [] = refl
+key-sym (x ∷ xs) (y ∷ ys) = grind (key-sym xs ys)
+
+-- ---- Members
+
+pub has-put : (n : Bytes) (c : Val) (a : Mems) → haskey n (put n c a) ≡ true
+has-put n c mnil = grind (key-refl n)
+has-put n c (mcons y w r) = grind (has-put n c r)
+
+pub has-put-other : (n j : Bytes) (b : Val) (a : Mems) → haskey n a ≡ true → haskey n (put j b a) ≡ true
+has-put-other n j b mnil h = absurd (grind only (h))
+has-put-other n j b (mcons y w r) h = grind (has-put-other n j b r)
+
+pub put-put : (n : Bytes) (c d : Val) (a : Mems) → put n d (put n c a) ≡ put n d a
+put-put n c d mnil = grind (key-refl n)
+put-put n c d (mcons y w r) = grind (put-put n c d r)
+
+pub put-swap : (n j : Bytes) (c b : Val) (a : Mems) → haskey n a ≡ true → list_eq eqb j n ≡ false
+    → put n c (put j b a) ≡ put j b (put n c a)
+put-swap n j c b mnil h e = absurd (grind only (h))
+put-swap n j c b (mcons y w r) h e =
+    go (list_eq eqb y j) (list_eq eqb y n) refl refl (λ hr. put-swap n j c b r hr e)
+  where
+    go : (p q : Bool) → list_eq eqb y j ≡ p → list_eq eqb y n ≡ q
+        → (haskey n r ≡ true → put n c (put j b r) ≡ put j b (put n c r))
+        → put n c (put j b (mcons y w r)) ≡ put j b (put n c (mcons y w r))
+    go true true pj pn ih = absurd (grind only (e, pn, key-swap y j n pj))
+    go true false pj pn ih = grind (pj, pn)
+    go false true pj pn ih = grind (pj, pn)
+    go false false pj pn ih = grind (pj, pn, ih (grind only (h, pn)))
+
+pub put-dedup : (n : Bytes) (c : Val) (m y : Mems) → haskey n y ≡ true → haskey n m ≡ false
+    → put n c (dedup y m) ≡ dedup (put n c y) m
+put-dedup n c mnil y h m = refl
+put-dedup n c (mcons j b r) y h m =
+    let away : list_eq eqb j n ≡ false = grind only (m) in
+    let rest : haskey n r ≡ false = grind only (m) in
+    put-dedup n c r (put j b y) (has-put-other n j b y h) rest
+      ∙ ap (λ z. dedup z r) (put-swap n j c b y h away)
+
+pub dedup-mapp : (a b y : Mems) → dedup y (mapp a b) ≡ dedup (dedup y a) b
+dedup-mapp mnil b y = refl
+dedup-mapp (mcons k v r) b y = dedup-mapp r b (put k v y)
+
+pub canonm-mapp : (a b : Mems) → canonm (mapp a b) ≡ mapp (canonm a) (canonm b)
+canonm-mapp mnil b = refl
+canonm-mapp (mcons k v r) b = grind (canonm-mapp r b)
+
+pub has-canonm : (n : Bytes) (a : Mems) → haskey n (canonm a) ≡ haskey n a
+has-canonm n mnil = refl
+has-canonm n (mcons k v r) = grind (has-canonm n r)
+
+pub wfm-mapp : (a b : Mems) → wfm (mapp a b) ≡ (wfm a && wfm b)
+wfm-mapp mnil b = refl
+wfm-mapp (mcons k v r) b = grind (wfm-mapp r b)
+
+pub others-mapp : (a b : Mems) → others (mapp a b) ≡ others a ++ others b
+others-mapp mnil b = refl
+others-mapp (mcons k v r) b = grind (others-mapp r b, append_assoc)
+
+-- The first later place of a key.
+pub first : (n : Bytes) (r : Mems) → haskey n r ≡ true
+    → (mid : Mems) × (n2 : Bytes) × (v2 : Val) × (post : Mems)
+      × (r ≡ mapp mid (mcons n2 v2 post)) × (list_eq eqb n2 n ≡ true) × (haskey n mid ≡ false)
+first n mnil h = absurd (grind only (h))
+first n (mcons j w r) h = go (list_eq eqb j n) refl (first n r)
+  where
+    go : (p : Bool) → list_eq eqb j n ≡ p
+        → (haskey n r ≡ true → (mid : Mems) × (n2 : Bytes) × (v2 : Val) × (post : Mems)
+          × (r ≡ mapp mid (mcons n2 v2 post)) × (list_eq eqb n2 n ≡ true) × (haskey n mid ≡ false))
+        → (mid : Mems) × (n2 : Bytes) × (v2 : Val) × (post : Mems)
+          × (mcons j w r ≡ mapp mid (mcons n2 v2 post)) × (list_eq eqb n2 n ≡ true) × (haskey n mid ≡ false)
+    go true e ih = (mnil, j, w, r, refl, e, refl)
+    go false e ih =
+      let f = ih (grind only (h, e)) in
+      (mcons j w f.0, f.1, f.2, f.3, ap (mcons j w) f.4, f.5, grind only (e, f.6))
+
+-- Moving the later value of a key to its first place keeps what `dedup` makes.
+pub dedup-moved : (n n2 : Bytes) (v v2 : Val) (mid post a : Mems)
+    → haskey n mid ≡ false → list_eq eqb n2 n ≡ true
+    → dedup a (canonm (mcons n v2 (mapp mid post)))
+      ≡ dedup a (canonm (mcons n v (mapp mid (mcons n2 v2 post))))
+dedup-moved n n2 v v2 mid post a away same =
+    let m = canonm mid in
+    let c = canon v in
+    let c2 = canon v2 in
+    let q = canonm post in
+    let off : haskey n m ≡ false = has-canonm n mid ∙ away in
+    let lhs : dedup a (canonm (mcons n v2 (mapp mid post))) ≡ dedup (dedup (put n c2 a) m) q =
+        ap (dedup (put n c2 a)) (canonm-mapp mid post) ∙ dedup-mapp m q (put n c2 a) in
+    let rhs : dedup a (canonm (mcons n v (mapp mid (mcons n2 v2 post))))
+        ≡ dedup (put n2 c2 (dedup (put n c a) m)) q =
+        ap (dedup (put n c a)) (canonm-mapp mid (mcons n2 v2 post))
+          ∙ dedup-mapp m (mcons n2 c2 q) (put n c a) in
+    let named : put n2 c2 (dedup (put n c a) m) ≡ put n c2 (dedup (put n c a) m) =
+        ap (λ z. put z c2 (dedup (put n c a) m)) (key-eq n2 n same) in
+    let moved : put n c2 (dedup (put n c a) m) ≡ dedup (put n c2 a) m =
+        put-dedup n c2 m (put n c a) (has-put n c a) off ∙ ap (λ z. dedup z m) (put-put n c c2 a) in
+    lhs ∙ sym (rhs ∙ ap (λ z. dedup z q) (named ∙ moved))
+
+-- ---- Searches over the tape of a tree
+
+mutual
+  pub skip : (v : Val) → wf v ≡ true → (s : Bool) (k : Bytes) (d i : ℕ) (r : Tape)
+      → seek s k d i (flat v ++ r) ≡ seek s k d (i + length (flat v)) r
+  skip (atom g p) w s k d i r = grind
+  skip (arr es) w s k d i r =
+      let shape : flat (arr es) ++ r ≡ mark 91 ∷ (items es ++ (mark 93 ∷ r)) =
+          ap (λ z. mark 91 ∷ z) (append_assoc (items es) [ mark 93 ] r) in
+      ap (seek s k d i) shape ∙ (grind (skip-items es w s k d (i + 1) (mark 93 ∷ r), lengths))
+  skip (obj ms) w s k d i r =
+      let shape : flat (obj ms) ++ r ≡ mark 123 ∷ (fields ms ++ (mark 125 ∷ r)) =
+          ap (λ z. mark 123 ∷ z) (append_assoc (fields ms) [ mark 125 ] r) in
+      ap (seek s k d i) shape ∙ (grind (skip-fields ms w s k d (i + 1) (mark 125 ∷ r), lengths))
+
+  pub skip-items : (es : Elems) → wfe es ≡ true → (s : Bool) (k : Bytes) (d i : ℕ) (r : Tape)
+      → seek s k (suc d) i (items es ++ r) ≡ seek s k (suc d) (i + length (items es)) r
+  skip-items enil w s k d i r = grind
+  skip-items (econs v rest) w s k d i r =
+      let a = skip v (grind only (w)) s k (suc d) i (more rest ++ r) in
+      let b = skip-more rest (grind only (w)) s k d (i + length (flat v)) r in
+      ap (seek s k (suc d) i) (append_assoc (flat v) (more rest) r) ∙ (grind (a, b, lengths))
+
+  pub skip-more : (es : Elems) → wfe es ≡ true → (s : Bool) (k : Bytes) (d i : ℕ) (r : Tape)
+      → seek s k (suc d) i (more es ++ r) ≡ seek s k (suc d) (i + length (more es)) r
+  skip-more enil w s k d i r = grind
+  skip-more (econs v rest) w s k d i r =
+      let a = skip v (grind only (w)) s k (suc d) (i + 1) (more rest ++ r) in
+      let b = skip-more rest (grind only (w)) s k d (i + 1 + length (flat v)) r in
+      ap (λ z. seek s k (suc d) i (mark 44 ∷ z)) (append_assoc (flat v) (more rest) r) ∙ (grind (a, b, lengths))
+
+  pub skip-fields : (ms : Mems) → wfm ms ≡ true → (s : Bool) (k : Bytes) (d i : ℕ) (r : Tape)
+      → seek s k (suc d) i (fields ms ++ r) ≡ seek s k (suc d) (i + length (fields ms)) r
+  skip-fields mnil w s k d i r = grind
+  skip-fields (mcons n v rest) w s k d i r =
+      let a = skip v (grind only (w)) s k (suc d) (i + 2) (others rest ++ r) in
+      let b = skip-others rest (grind only (w)) s k d (i + 2 + length (flat v)) r in
+      ap (λ z. seek s k (suc d) i ((34, n) ∷ mark 58 ∷ z)) (append_assoc (flat v) (others rest) r) ∙ (grind (a, b, lengths))
+
+  pub skip-others : (ms : Mems) → wfm ms ≡ true → (s : Bool) (k : Bytes) (d i : ℕ) (r : Tape)
+      → seek s k (suc d) i (others ms ++ r) ≡ seek s k (suc d) (i + length (others ms)) r
+  skip-others mnil w s k d i r = grind
+  skip-others (mcons n v rest) w s k d i r =
+      let a = skip v (grind only (w)) s k (suc d) (i + 3) (others rest ++ r) in
+      let b = skip-others rest (grind only (w)) s k d (i + 3 + length (flat v)) r in
+      ap (λ z. seek s k (suc d) i (mark 44 ∷ (34, n) ∷ mark 58 ∷ z)) (append_assoc (flat v) (others rest) r) ∙ (grind (a, b, lengths))
+
+-- A search for a key that no later member has runs to the closing brace.
+pub search-miss : (n : Bytes) (ms : Mems) → wfm ms ≡ true → haskey n ms ≡ false → (i : ℕ) (r : Tape)
+    → seek true n 0 i (others ms ++ (mark 125 ∷ r)) ≡ i + length (others ms ++ (mark 125 ∷ r))
+search-miss n mnil w h i r = grind
+search-miss n (mcons j u rest) w h i r =
+    let a = skip u (grind only (w)) true n 0 (i + 3) (others rest ++ (mark 125 ∷ r)) in
+    let b = search-miss n rest (grind only (w)) (grind only (h)) (i + 3 + length (flat u)) r in
+    ap (λ z. seek true n 0 i (mark 44 ∷ (34, j) ∷ mark 58 ∷ z)) (append_assoc (flat u) (others rest) (mark 125 ∷ r))
+      ∙ grind (a, b, lengths)
+
+-- A search for a key stops at the comma of its first later member.
+pub search-hit : (n n2 : Bytes) (v2 : Val) (mid post : Mems) → wfm mid ≡ true → haskey n mid ≡ false
+    → list_eq eqb n2 n ≡ true → (i : ℕ) (r : Tape)
+    → seek true n 0 i (others (mapp mid (mcons n2 v2 post)) ++ r) ≡ i + length (others mid)
+search-hit n n2 v2 mnil post w h same i r = grind
+search-hit n n2 v2 (mcons j u rest) post w h same i r =
+    let a = skip u (grind only (w)) true n 0 (i + 3) (others (mapp rest (mcons n2 v2 post)) ++ r) in
+    let b = search-hit n n2 v2 rest post (grind only (w)) (grind only (h)) same (i + 3 + length (flat u)) r in
+    ap (λ z. seek true n 0 i (mark 44 ∷ (34, j) ∷ mark 58 ∷ z)) (append_assoc (flat u) (others (mapp rest (mcons n2 v2 post))) r)
+      ∙ grind (a, b, lengths)
+
+-- Outside a search, a value ends at the next comma or brace.
+pub stop-after : (k : Bytes) (ms : Mems) (i : ℕ) (r : Tape) → seek false k 0 i (others ms ++ (mark 125 ∷ r)) ≡ i
+stop-after k mnil i r = grind
+stop-after k (mcons j u rest) i r = grind
+
+pub stop-at : (k : Bytes) (ms : Mems) (i : ℕ) → seek false k 0 i (others ms) ≡ i
+stop-at k mnil i = refl
+stop-at k (mcons j u rest) i = grind
+
+-- ---- One step of `patch`
+
+pub patch-at : (t u t2 m : Token) (b l : Tape) → eqb t.0 34 ≡ true → eqb u.0 58 ≡ true
+    → find true t.1 (b ++ (mark 44 ∷ t2 ∷ m ∷ l)) ≡ length b
+    → patch (t ∷ u ∷ (b ++ (mark 44 ∷ t2 ∷ m ∷ l))) ≡ Some (replace (t ∷ u ∷ (b ++ (mark 44 ∷ t2 ∷ m ∷ l))) b l)
+patch-at t u t2 m b l kt ku f =
+    let body = b ++ (mark 44 ∷ t2 ∷ m ∷ l) in
+    let tk : take (length b) body ≡ b = take_left b _ in
+    let dk : drop (length b) body ≡ mark 44 ∷ t2 ∷ m ∷ l = drop_left b _ in
+    let room : leb 3 (length body - length b) ≡ true = grind (lengths) in
+    let unf : patch (t ∷ u ∷ body)
+        ≡ cond (eqb t.0 34 && eqb u.0 58 && leb 3 (length body - find true t.1 body))
+            (Some (replace (t ∷ u ∷ body) (take (find true t.1 body) body)
+              (drop 3 (drop (find true t.1 body) body)))) None = refl in
+    unf ∙ rw (f, tk, dk, room, kt, ku) refl
+
+-- The value of the first later member moves to the first place, and that member goes.
+pub patch-dup : (n n2 : Bytes) (v v2 : Val) (mid post : Mems) (r : Tape)
+    → wf v ≡ true → wfm mid ≡ true → wf v2 ≡ true → haskey n mid ≡ false → list_eq eqb n2 n ≡ true
+    → patch ((34, n) ∷ mark 58 ∷ (flat v ++ (others (mapp mid (mcons n2 v2 post)) ++ (mark 125 ∷ r))))
+      ≡ Some ((34, n) ∷ mark 58 ∷ (flat v2 ++ (others (mapp mid post) ++ (mark 125 ∷ r))))
+patch-dup n n2 v v2 mid post r wv wmid wv2 away same =
+    let x = mark 125 ∷ r in
+    let b = flat v ++ others mid in
+    let l = flat v2 ++ (others post ++ x) in
+    let body : flat v ++ (others (mapp mid (mcons n2 v2 post)) ++ x) ≡ b ++ (mark 44 ∷ (34, n2) ∷ mark 58 ∷ l) =
+        grind (others-mapp mid (mcons n2 v2 post), append_assoc) in
+    let at : find true n (flat v ++ (others (mapp mid (mcons n2 v2 post)) ++ x)) ≡ length b =
+        grind (skip v wv true n 0 0 (others (mapp mid (mcons n2 v2 post)) ++ x),
+          search-hit n n2 v2 mid post wmid away same (length (flat v)) x, lengths) in
+    let found = patch-at (34, n) (mark 58) (34, n2) (mark 58) b l refl refl (rw (← body) at) in
+    let fl : find false [] l ≡ length (flat v2) =
+        grind (skip v2 wv2 false [] 0 0 (others post ++ x), stop-after [] post (length (flat v2)) r) in
+    let fb : find false [] b ≡ length (flat v) =
+        grind (skip v wv false [] 0 0 (others mid), stop-at [] mid (length (flat v))) in
+    let tl : take (length (flat v2)) l ≡ flat v2 = take_left (flat v2) _ in
+    let dl : drop (length (flat v2)) l ≡ others post ++ x = drop_left (flat v2) _ in
+    let db : drop (length (flat v)) b ≡ others mid = drop_left (flat v) _ in
+    let joined : others (mapp mid post) ≡ others mid ++ others post = others-mapp mid post in
+    rw body (found ∙ rw (fl, fb, tl, dl, db, joined) (grind (append_assoc)))
+
+-- ---- `change` over the tape of a tree
+
+-- What may follow a value: no colon, which would make a string a key.
+abbrev pub ctx : Tape → Bool
+ctx [] = true
+ctx (t ∷ rest) = not (eqb t.0 58)
+
+pub step-none : (p : Tape) (t : Token) (xs : Tape) → patch (t ∷ xs) ≡ None → change p (t ∷ xs) ≡ change (p ++ [ t ]) xs
+step-none p t xs e = grind (e)
+
+pub step-some : (p : Tape) (t : Token) (xs u : Tape) → patch (t ∷ xs) ≡ Some u → change p (t ∷ xs) ≡ Some (p ++ u)
+step-some p t xs u e = grind (e)
+
+pub step-mark : (p : Tape) (g : ℕ) (xs : Tape) → eqb g 34 ≡ false → change p (mark g ∷ xs) ≡ change (p ++ [ mark g ]) xs
+step-mark p g [] e = step-none p (mark g) [] refl
+step-mark p g (u ∷ body) e = step-none p (mark g) (u ∷ body) (grind (e))
+
+pub step-atom : (p : Tape) (g : ℕ) (q : Bytes) (r : Tape) → ctx r ≡ true → change p ((g, q) ∷ r) ≡ change (p ++ [ (g, q) ]) r
+step-atom p g q [] c = step-none p (g, q) [] refl
+step-atom p g q (u ∷ body) c = step-none p (g, q) (u ∷ body) (grind (c))
+
+pub ctx-more : (es : Elems) (r : Tape) → ctx r ≡ true → ctx (more es ++ r) ≡ true
+ctx-more enil r c = c
+ctx-more (econs v rest) r c = refl
+
+pub ctx-others : (ms : Mems) (r : Tape) → ctx (others ms ++ (mark 125 ∷ r)) ≡ true
+ctx-others mnil r = refl
+ctx-others (mcons n v rest) r = refl
+
+pub assoc3 : (p a b c : Tape) → ((p ++ a) ++ b) ++ c ≡ p ++ (a ++ (b ++ c))
+assoc3 p a b c = append_assoc (p ++ a) b c ∙ append_assoc p a (b ++ c)
+
+abbrev pub ChV : Val → Type 0
+ChV v = wf v ≡ true → (p r : Tape) → ctx r ≡ true →
+    ((single v ≡ true) × (change p (flat v ++ r) ≡ change (p ++ flat v) r))
+    ⊎ ((w : Val) × (wf w ≡ true) × (canon w ≡ canon v) × (change p (flat v ++ r) ≡ Some (p ++ (flat w ++ r))))
+
+abbrev pub ChI : Elems → Type 0
+ChI es = wfe es ≡ true → (p r : Tape) → ctx r ≡ true →
+    ((singlee es ≡ true) × (change p (items es ++ r) ≡ change (p ++ items es) r))
+    ⊎ ((fs : Elems) × (wfe fs ≡ true) × (canone fs ≡ canone es)
+      × (change p (items es ++ r) ≡ Some (p ++ (items fs ++ r))))
+
+abbrev pub ChM : Elems → Type 0
+ChM es = wfe es ≡ true → (p r : Tape) → ctx r ≡ true →
+    ((singlee es ≡ true) × (change p (more es ++ r) ≡ change (p ++ more es) r))
+    ⊎ ((fs : Elems) × (wfe fs ≡ true) × (canone fs ≡ canone es)
+      × (change p (more es ++ r) ≡ Some (p ++ (more fs ++ r))))
+
+abbrev pub ChC : Val → Elems → Type 0
+ChC v rest = wfe (econs v rest) ≡ true → (p r : Tape) → ctx r ≡ true →
+    ((singlee (econs v rest) ≡ true) × (change p (items (econs v rest) ++ r) ≡ change (p ++ items (econs v rest)) r))
+    ⊎ ((w : Val) × (fs : Elems) × (wfe (econs w fs) ≡ true) × (canone (econs w fs) ≡ canone (econs v rest))
+      × (change p (items (econs v rest) ++ r) ≡ Some (p ++ (items (econs w fs) ++ r))))
+
+abbrev pub ChF : Mems → Type 0
+ChF ms = wfm ms ≡ true → (p r : Tape) →
+    ((singlem ms ≡ true) × (change p (fields ms ++ (mark 125 ∷ r)) ≡ change (p ++ fields ms) (mark 125 ∷ r)))
+    ⊎ ((ns : Mems) × (wfm ns ≡ true) × ((a : Mems) → dedup a (canonm ns) ≡ dedup a (canonm ms))
+      × (change p (fields ms ++ (mark 125 ∷ r)) ≡ Some (p ++ (fields ns ++ (mark 125 ∷ r)))))
+
+abbrev pub ChO : Mems → Type 0
+ChO ms = wfm ms ≡ true → (p r : Tape) →
+    ((singlem ms ≡ true) × (change p (others ms ++ (mark 125 ∷ r)) ≡ change (p ++ others ms) (mark 125 ∷ r)))
+    ⊎ ((ns : Mems) × (wfm ns ≡ true) × ((a : Mems) → dedup a (canonm ns) ≡ dedup a (canonm ms))
+      × (change p (others ms ++ (mark 125 ∷ r)) ≡ Some (p ++ (others ns ++ (mark 125 ∷ r)))))
+
+abbrev pub ChK : Bytes → Val → Mems → Type 0
+ChK n v rest = wfm (mcons n v rest) ≡ true → (p r : Tape) →
+    ((singlem (mcons n v rest) ≡ true)
+      × (change p (fields (mcons n v rest) ++ (mark 125 ∷ r)) ≡ change (p ++ fields (mcons n v rest)) (mark 125 ∷ r)))
+    ⊎ ((w : Val) × (ns : Mems) × (wfm (mcons n w ns) ≡ true)
+      × ((a : Mems) → dedup a (canonm (mcons n w ns)) ≡ dedup a (canonm (mcons n v rest)))
+      × (change p (fields (mcons n v rest) ++ (mark 125 ∷ r)) ≡ Some (p ++ (fields (mcons n w ns) ++ (mark 125 ∷ r)))))
+
+abbrev pub ChOut : Bytes → Val → Mems → Tape → Tape → Type 0
+ChOut n v rest p r =
+    ((singlem (mcons n v rest) ≡ true)
+      × (change p (fields (mcons n v rest) ++ (mark 125 ∷ r)) ≡ change (p ++ fields (mcons n v rest)) (mark 125 ∷ r)))
+    ⊎ ((w : Val) × (ns : Mems) × (wfm (mcons n w ns) ≡ true)
+      × ((a : Mems) → dedup a (canonm (mcons n w ns)) ≡ dedup a (canonm (mcons n v rest)))
+      × (change p (fields (mcons n v rest) ++ (mark 125 ∷ r)) ≡ Some (p ++ (fields (mcons n w ns) ++ (mark 125 ∷ r)))))
+
+pub shape-arr : (es : Elems) (r : Tape) → flat (arr es) ++ r ≡ mark 91 ∷ (items es ++ (mark 93 ∷ r))
+shape-arr es r = ap (λ z. mark 91 ∷ z) (append_assoc (items es) [ mark 93 ] r)
+
+pub shape-obj : (ms : Mems) (r : Tape) → flat (obj ms) ++ r ≡ mark 123 ∷ (fields ms ++ (mark 125 ∷ r))
+shape-obj ms r = ap (λ z. mark 123 ∷ z) (append_assoc (fields ms) [ mark 125 ] r)
+
+pub shape-key : (n : Bytes) (v : Val) (rest : Mems) (r : Tape)
+    → fields (mcons n v rest) ++ r ≡ (34, n) ∷ mark 58 ∷ (flat v ++ (others rest ++ r))
+shape-key n v rest r = ap (λ z. (34, n) ∷ mark 58 ∷ z) (append_assoc (flat v) (others rest) r)
+
+pub wrap : (p a : Tape) (x y : Token) → ((p ++ [ x ]) ++ a) ++ [ y ] ≡ p ++ (x ∷ (a ++ [ y ]))
+wrap p a x y = append_assoc (p ++ [ x ]) a [ y ] ∙ append_assoc p [ x ] (a ++ [ y ])
+
+pub patch-miss-key : (n : Bytes) (v : Val) (rest : Mems) (r : Tape) → wf v ≡ true → wfm rest ≡ true
+    → haskey n rest ≡ false
+    → patch ((34, n) ∷ mark 58 ∷ (flat v ++ (others rest ++ (mark 125 ∷ r)))) ≡ None
+patch-miss-key n v rest r wv wr h =
+    let x = others rest ++ (mark 125 ∷ r) in
+    let s = skip v wv true n 0 0 x in
+    let m = search-miss n rest wr h (0 + length (flat v)) r in
+    grind (s, m, lengths)
+
+pub cons-step : (v : Val) (rest : Elems) → ChV v → ChM rest → ChC v rest
+cons-step v rest hv hm w p r c =
+    let wv : wf v ≡ true = grind only (w) in
+    let wr : wfe rest ≡ true = grind only (w) in
+    let shape : items (econs v rest) ++ r ≡ flat v ++ (more rest ++ r) = append_assoc (flat v) (more rest) r in
+    elim (hv wv p (more rest ++ r) (ctx-more rest r c)) [
+      | inl a ↦ elim (hm wr (p ++ flat v) r c) [
+          | inl b ↦ inl (grind only (a.0, b.0),
+              ap (change p) shape ∙ a.1 ∙ b.1 ∙ ap (λ z. change z r) (append_assoc p (flat v) (more rest)))
+          | inr b ↦ inr (v, b.0, grind only (wv, b.1), ap (econs (canon v)) b.2,
+              ap (change p) shape ∙ a.1 ∙ b.3
+                ∙ ap Some (append_assoc p (flat v) (more b.0 ++ r)
+                  ∙ ap (λ z. p ++ z) (sym (append_assoc (flat v) (more b.0) r))))
+        ]
+      | inr a ↦ inr (a.0, rest, grind only (a.1, wr), ap (λ z. econs z (canone rest)) a.2,
+          ap (change p) shape ∙ a.3 ∙ ap (λ z. Some (p ++ z)) (sym (append_assoc (flat a.0) (more rest) r)))
+    ]
+
+pub arr-step : (es : Elems) → ChI es → ChV (arr es)
+arr-step es hi w p r c =
+    let opened : change p (flat (arr es) ++ r) ≡ change (p ++ [ mark 91 ]) (items es ++ (mark 93 ∷ r)) =
+        ap (change p) (shape-arr es r) ∙ step-mark p 91 (items es ++ (mark 93 ∷ r)) refl in
+    elim (hi w (p ++ [ mark 91 ]) (mark 93 ∷ r) refl) [
+      | inl a ↦ inl (a.0, opened ∙ a.1 ∙ step-mark ((p ++ [ mark 91 ]) ++ items es) 93 r refl
+          ∙ ap (λ z. change z r) (wrap p (items es) (mark 91) (mark 93)))
+      | inr a ↦ inr (arr a.0, a.1, ap arr a.2,
+          opened ∙ a.3 ∙ ap Some (append_assoc p [ mark 91 ] (items a.0 ++ (mark 93 ∷ r))
+            ∙ ap (λ z. p ++ z) (sym (shape-arr a.0 r))))
+    ]
+
+pub obj-step : (ms : Mems) → ChF ms → ChV (obj ms)
+obj-step ms hf w p r c =
+    let opened : change p (flat (obj ms) ++ r) ≡ change (p ++ [ mark 123 ]) (fields ms ++ (mark 125 ∷ r)) =
+        ap (change p) (shape-obj ms r) ∙ step-mark p 123 (fields ms ++ (mark 125 ∷ r)) refl in
+    elim (hf w (p ++ [ mark 123 ]) r) [
+      | inl a ↦ inl (a.0, opened ∙ a.1 ∙ step-mark ((p ++ [ mark 123 ]) ++ fields ms) 125 r refl
+          ∙ ap (λ z. change z r) (wrap p (fields ms) (mark 123) (mark 125)))
+      | inr a ↦ inr (obj a.0, a.1, ap obj (a.2 mnil),
+          opened ∙ a.3 ∙ ap Some (append_assoc p [ mark 123 ] (fields a.0 ++ (mark 125 ∷ r))
+            ∙ ap (λ z. p ++ z) (sym (shape-obj a.0 r))))
+    ]
+
+pub key-dup : (n : Bytes) (v : Val) (rest : Mems) → wfm (mcons n v rest) ≡ true → (p r : Tape)
+    → haskey n rest ≡ true → ChOut n v rest p r
+key-dup n v rest w p r h =
+    let x = mark 125 ∷ r in
+    let f = first n rest h in
+    let wv : wf v ≡ true = grind only (w) in
+    let wr : wfm (mapp f.0 (mcons f.1 f.2 f.3)) ≡ true = ap wfm (sym f.4) ∙ grind only (w) in
+    let parts : (wfm f.0 && (wf f.2 && wfm f.3)) ≡ true = sym (wfm-mapp f.0 (mcons f.1 f.2 f.3)) ∙ wr in
+    let wmid : wfm f.0 ≡ true = grind only (parts) in
+    let wv2 : wf f.2 ≡ true = grind only (parts) in
+    let wpost : wfm f.3 ≡ true = grind only (parts) in
+    let pd = patch-dup n f.1 v f.2 f.0 f.3 r wv wmid wv2 f.6 f.5 in
+    let pd2 : patch ((34, n) ∷ mark 58 ∷ (flat v ++ (others rest ++ x)))
+        ≡ Some ((34, n) ∷ mark 58 ∷ (flat f.2 ++ (others (mapp f.0 f.3) ++ x))) =
+        ap (λ z. patch ((34, n) ∷ mark 58 ∷ (flat v ++ (others z ++ x)))) f.4 ∙ pd in
+    let wn : wfm (mcons n f.2 (mapp f.0 f.3)) ≡ true = grind (wv2, wfm-mapp f.0 f.3, wmid, wpost) in
+    inr (f.2, mapp f.0 f.3, wn,
+      λ a. dedup-moved n f.1 v f.2 f.0 f.3 a f.6 f.5 ∙ ap (λ z. dedup a (canonm (mcons n v z))) (sym f.4),
+      ap (change p) (shape-key n v rest x) ∙ step-some p (34, n) (mark 58 ∷ (flat v ++ (others rest ++ x)))
+          ((34, n) ∷ mark 58 ∷ (flat f.2 ++ (others (mapp f.0 f.3) ++ x))) pd2
+        ∙ ap (λ z. Some (p ++ z)) (sym (shape-key n f.2 (mapp f.0 f.3) x)))
+
+pub key-miss : (n : Bytes) (v : Val) (rest : Mems) → ChV v → ChO rest → wfm (mcons n v rest) ≡ true → (p r : Tape)
+    → haskey n rest ≡ false → ChOut n v rest p r
+key-miss n v rest hv ho w p r h =
+    let x = mark 125 ∷ r in
+    let wv : wf v ≡ true = grind only (w) in
+    let wr : wfm rest ≡ true = grind only (w) in
+    let q = (p ++ [ (34, n) ]) ++ [ mark 58 ] in
+    let qfix : (z : Tape) → q ++ z ≡ p ++ ((34, n) ∷ mark 58 ∷ z) = λ z. assoc3 p [ (34, n) ] [ mark 58 ] z in
+    let s1 : change p (fields (mcons n v rest) ++ x) ≡ change q (flat v ++ (others rest ++ x)) =
+        ap (change p) (shape-key n v rest x)
+          ∙ step-none p (34, n) (mark 58 ∷ (flat v ++ (others rest ++ x))) (patch-miss-key n v rest r wv wr h)
+          ∙ step-mark (p ++ [ (34, n) ]) 58 (flat v ++ (others rest ++ x)) refl in
+    elim (hv wv q (others rest ++ x) (ctx-others rest r)) [
+      | inl a ↦ elim (ho wr (q ++ flat v) r) [
+          | inl b ↦ inl (grind only (h, a.0, b.0),
+              s1 ∙ a.1 ∙ b.1 ∙ ap (λ z. change z x) (append_assoc q (flat v) (others rest) ∙ qfix (flat v ++ others rest)))
+          | inr b ↦ inr (v, b.0, grind only (wv, b.1), λ a2. b.2 (put n (canon v) a2),
+              s1 ∙ a.1 ∙ b.3 ∙ ap Some (append_assoc q (flat v) (others b.0 ++ x)
+                ∙ qfix (flat v ++ (others b.0 ++ x)) ∙ ap (λ z. p ++ z) (sym (shape-key n v b.0 x))))
+        ]
+      | inr a ↦ inr (a.0, rest, grind only (a.1, wr), λ a2. ap (λ z. dedup (put n z a2) (canonm rest)) a.2,
+          s1 ∙ a.3 ∙ ap Some (qfix (flat a.0 ++ (others rest ++ x)) ∙ ap (λ z. p ++ z) (sym (shape-key n a.0 rest x))))
+    ]
+
+pub key-step : (n : Bytes) (v : Val) (rest : Mems) → ChV v → ChO rest → wfm (mcons n v rest) ≡ true → (p r : Tape)
+    → ChOut n v rest p r
+key-step n v rest hv ho w p r = go (haskey n rest) refl
+  where
+    go : (b : Bool) → haskey n rest ≡ b → ChOut n v rest p r
+    go true h = key-dup n v rest w p r h
+    go false h = key-miss n v rest hv ho w p r h
+
+mutual
+  pub ch : (v : Val) → ChV v
+  ch (atom g q) w p r c = inl (refl, step-atom p g q r c)
+  ch (arr es) w p r c = arr-step es (ch-items es) w p r c
+  ch (obj ms) w p r c = obj-step ms (ch-fields ms) w p r c
+
+  pub ch-items : (es : Elems) → ChI es
+  ch-items enil w p r c = inl (refl, ap (λ z. change z r) (sym (append-nil p)))
+  ch-items (econs v rest) w p r c = elim (cons-step v rest (ch v) (ch-more rest) w p r c) [
+    | inl a ↦ inl a
+    | inr a ↦ inr (econs a.0 a.1, a.2, a.3, a.4)
+  ]
+
+  pub ch-more : (es : Elems) → ChM es
+  ch-more enil w p r c = inl (refl, ap (λ z. change z r) (sym (append-nil p)))
+  ch-more (econs v rest) w p r c =
+    let step : change p (more (econs v rest) ++ r) ≡ change (p ++ [ mark 44 ]) (items (econs v rest) ++ r) =
+        step-mark p 44 (items (econs v rest) ++ r) refl in
+    elim (cons-step v rest (ch v) (ch-more rest) w (p ++ [ mark 44 ]) r c) [
+      | inl a ↦ inl (a.0, step ∙ a.1 ∙ ap (λ z. change z r) (append_assoc p [ mark 44 ] (items (econs v rest))))
+      | inr a ↦ inr (econs a.0 a.1, a.2, a.3,
+          step ∙ a.4 ∙ ap Some (append_assoc p [ mark 44 ] (items (econs a.0 a.1) ++ r)))
+    ]
+
+  pub ch-fields : (ms : Mems) → ChF ms
+  ch-fields mnil w p r = inl (refl, ap (λ z. change z (mark 125 ∷ r)) (sym (append-nil p)))
+  ch-fields (mcons n v rest) w p r = elim (key-step n v rest (ch v) (ch-others rest) w p r) [
+    | inl a ↦ inl a
+    | inr a ↦ inr (mcons n a.0 a.1, a.2, a.3, a.4)
+  ]
+
+  pub ch-others : (ms : Mems) → ChO ms
+  ch-others mnil w p r = inl (refl, ap (λ z. change z (mark 125 ∷ r)) (sym (append-nil p)))
+  ch-others (mcons n v rest) w p r =
+    let step : change p (others (mcons n v rest) ++ (mark 125 ∷ r))
+        ≡ change (p ++ [ mark 44 ]) (fields (mcons n v rest) ++ (mark 125 ∷ r)) =
+        step-mark p 44 (fields (mcons n v rest) ++ (mark 125 ∷ r)) refl in
+    elim (key-step n v rest (ch v) (ch-others rest) w (p ++ [ mark 44 ]) r) [
+      | inl a ↦ inl (a.0, step ∙ a.1
+          ∙ ap (λ z. change z (mark 125 ∷ r)) (append_assoc p [ mark 44 ] (fields (mcons n v rest))))
+      | inr a ↦ inr (mcons n a.0 a.1, a.2, a.3,
+          step ∙ a.4 ∙ ap Some (append_assoc p [ mark 44 ] (fields (mcons n a.0 a.1) ++ (mark 125 ∷ r))))
+    ]
+
+-- ---- A tree with no key twice is its own `canon`
+
+abbrev pub apart : Mems → Mems → Bool
+apart a mnil = true
+apart a (mcons n v rest) = not (haskey n a) && apart a rest
+
+pub has-mapp : (n : Bytes) (a b : Mems) → haskey n (mapp a b) ≡ (haskey n a || haskey n b)
+has-mapp n mnil b = refl
+has-mapp n (mcons j w r) b = grind (has-mapp n r b)
+
+pub mapp-assoc : (a b c : Mems) → mapp (mapp a b) c ≡ mapp a (mapp b c)
+mapp-assoc mnil b c = refl
+mapp-assoc (mcons j w r) b c = ap (mcons j w) (mapp-assoc r b c)
+
+pub put-new : (n : Bytes) (v : Val) (a : Mems) → haskey n a ≡ false → put n v a ≡ mapp a (mcons n v mnil)
+put-new n v mnil h = refl
+put-new n v (mcons j w r) h = grind (put-new n v r (grind only (h)))
+
+pub apart-snoc : (n : Bytes) (v : Val) (a r : Mems) → apart a r ≡ true → haskey n r ≡ false
+    → apart (mapp a (mcons n v mnil)) r ≡ true
+apart-snoc n v a mnil ok h = refl
+apart-snoc n v a (mcons j w rest) ok h =
+    grind (has-mapp j a (mcons n v mnil), key-sym n j, apart-snoc n v a rest (grind only (ok)) (grind only (h)))
+
+pub apart-nil : (r : Mems) → apart mnil r ≡ true
+apart-nil mnil = refl
+apart-nil (mcons j w rest) = apart-nil rest
+
+pub dedup-fresh : (ms a : Mems) → singlem ms ≡ true → apart a ms ≡ true → dedup a ms ≡ mapp a ms
+dedup-fresh mnil a s ok = sym (mapp-nil a)
+  where
+    mapp-nil : (x : Mems) → mapp x mnil ≡ x
+    mapp-nil mnil = refl
+    mapp-nil (mcons j w r) = ap (mcons j w) (mapp-nil r)
+dedup-fresh (mcons n v rest) a s ok =
+    let fresh : haskey n a ≡ false = grind only (ok) in
+    let away : haskey n rest ≡ false = grind only (s) in
+    ap (λ z. dedup z rest) (put-new n v a fresh)
+      ∙ dedup-fresh rest (mapp a (mcons n v mnil)) (grind only (s)) (apart-snoc n v a rest (grind only (ok)) away)
+      ∙ mapp-assoc a (mcons n v mnil) rest
+
+mutual
+  pub canon-id : (v : Val) → single v ≡ true → canon v ≡ v
+  canon-id (atom g q) s = refl
+  canon-id (arr es) s = ap arr (canone-id es s)
+  canon-id (obj ms) s =
+      ap (λ z. obj (dedup mnil z)) (canonm-id ms s) ∙ ap obj (dedup-fresh ms mnil s (apart-nil ms))
+
+  pub canone-id : (es : Elems) → singlee es ≡ true → canone es ≡ es
+  canone-id enil s = refl
+  canone-id (econs v rest) s =
+      ap (λ z. econs z (canone rest)) (canon-id v (grind only (s))) ∙ ap (econs v) (canone-id rest (grind only (s)))
+
+  pub canonm-id : (ms : Mems) → singlem ms ≡ true → canonm ms ≡ ms
+  canonm-id mnil s = refl
+  canonm-id (mcons n v rest) s =
+      ap (λ z. mcons n z (canonm rest)) (canon-id v (grind only (s))) ∙ ap (mcons n v) (canonm-id rest (grind only (s)))
+
+-- ---- The theorem
+
+pub settled : (k : ℕ) (t : Val) → wf t ≡ true → (settle k (flat t) ≡ None) ⊎ (settle k (flat t) ≡ Some (flat (canon t)))
+settled zero t w = inl refl
+settled (suc k) t w = elim (ch t w [] [] refl) [
+  | inl a ↦
+      let none : change [] (flat t) ≡ None = ap (change []) (sym (append-nil (flat t))) ∙ a.1 ∙ refl in
+      inr (grind (none) ∙ ap (λ z. Some (flat z)) (sym (canon-id t a.0)))
+  | inr a ↦
+      let some : change [] (flat t) ≡ Some (flat a.0) =
+          ap (change []) (sym (append-nil (flat t))) ∙ a.3 ∙ ap Some (append-nil (flat a.0)) in
+      let next : settle (suc k) (flat t) ≡ settle k (flat a.0) = grind (some) in
+      elim (settled k a.0 a.1) [
+        | inl b ↦ inl (next ∙ b)
+        | inr b ↦ inr (next ∙ b ∙ ap (λ z. Some (flat z)) a.2)
+      ]
+]
+
+-- Normalizing the tape of a tree gives the tape of its `canon`.
+pub normal-flat : (t : Val) → wf t ≡ true → normalize (flat t) ≡ Some (flat (canon t))
+normal-flat t w = elim (settled (suc (length (flat t))) t w) [
+  | inl a ↦ absurd (sufficient (flat t) a)
+  | inr a ↦ a
+]

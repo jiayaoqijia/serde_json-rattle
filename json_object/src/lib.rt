@@ -6,6 +6,14 @@
 #![targets("x86_64-linux")]
 #![total]
 
+use std::collections::{BTreeMap, BTreeSet};
+
+ghost {
+    from Rattle.json_object.specs.Tree use
+        Val, Elems, Mems, Kept, wf, wfe, wfm, flat, canon, items, more, fields, others, econs, mcons, arr, obj,
+        shown, putl, place, emit, emitted, plain, mark, found
+};
+
 pub type Token = (u8, Vec<u8>);
 
 fn opens(t: u8) -> bool
@@ -93,11 +101,182 @@ fn change(xs: &[Token]) -> Option<Vec<Token>>
     None
 }
 
+// True only if no key has a later duplicate in its own object. One pass from
+// the end keeps, at each depth, the keys of the members that follow.
+fn unique(xs: &[Token]) -> bool
+    ensures { result ≡ true → (prefix : _) → specs.change prefix xs.now ≡ None }
+{
+    let mut cur: BTreeSet<Vec<u8>> = BTreeSet::new();
+    let mut outer: Vec<BTreeSet<Vec<u8>>> = Vec::new();
+    let mut i = xs.len();
+    while i > 0 {
+        i -= 1;
+        let t = xs[i].0;
+        if closes(t) {
+            outer.push(cur);
+            cur = BTreeSet::new();
+        } else if opens(t) {
+            cur = match outer.pop() {
+                Some(s) => s,
+                None => BTreeSet::new(),
+            };
+        } else if t == b',' {
+            if xs.len() - i > 2 && xs[i + 1].0 == 34 && xs[i + 2].0 == b':' {
+                let _ = cur.insert(xs[i + 1].1.as_slice().to_vec());
+            }
+        } else if t == 34 && xs.len() - i > 1 && xs[i + 1].0 == b':' {
+            if cur.contains(&xs[i].1) { return false; }
+        }
+    }
+    true
+}
+
+// How deep the reader below goes before it leaves a tape to `change`.
+const DEPTH: usize = 1024;
+
+fn is_plain(t: u8) -> bool
+    ensures { result ≡ plain t }
+{
+    !(t == b'[' || t == b']' || t == b'{' || t == b'}' || t == b',' || t == b':')
+}
+
+fn mark_of(t: u8) -> Token
+    ensures { result ≡ mark t }
+{
+    (t, Vec::new())
+}
+
+fn is_mark(t: &Token, tag: u8) -> bool
+    ensures { result ≡ true → t.now ≡ mark tag }
+{
+    t.0 == tag && t.1.is_empty()
+}
+
+// Read one value at the front of `xs`, append the tape of its `canon` to `out`
+// and give the number of tokens it took. Members are resolved once per object.
+fn value(xs: &[Token], fuel: usize, out: &mut Vec<Token>) -> Option<usize>
+    ensures {
+        (n : ℕ) → result ≡ Some n → (v : Val) × (wf v ≡ true) × (take n xs.now ≡ flat v)
+            × (out.new ≡ out.old ++ flat (canon v))
+    }
+    ensures within { (n : ℕ) → result ≡ Some n → n ≤ length xs.now }
+{
+    let (t, _) = xs.split_first()?;
+    if is_plain(t.0) {
+        out.push((t.0, t.1.as_slice().to_vec()));
+        return Some(1);
+    }
+    if fuel == 0 { return None; }
+    if t.0 == b'[' { return array(xs, fuel, out); }
+    if t.0 == b'{' { return object(xs, fuel, out); }
+    None
+}
+
+fn array(xs: &[Token], fuel: usize, out: &mut Vec<Token>) -> Option<usize>
+    requires { 1 ≤ fuel }
+    ensures {
+        (n : ℕ) → result ≡ Some n → (es : Elems) × (wfe es ≡ true) × (take n xs.now ≡ flat (arr es))
+            × (out.new ≡ out.old ++ flat (canon (arr es)))
+    }
+    ensures within { (n : ℕ) → result ≡ Some n → n ≤ length xs.now }
+{
+    if xs.len() < 2 || !is_mark(&xs[0], b'[') { return None; }
+    out.push(mark_of(b'['));
+    if is_mark(&xs[1], b']') {
+        out.push(mark_of(b']'));
+        return Some(2);
+    }
+    let mut at = 1 + value(xs.split_at(1).1, fuel - 1, out)?;
+    loop {
+        if at >= xs.len() { return None; }
+        if is_mark(&xs[at], b']') {
+            out.push(mark_of(b']'));
+            return Some(at + 1);
+        }
+        if !is_mark(&xs[at], b',') { return None; }
+        out.push(mark_of(b','));
+        at += 1;
+        at += value(xs.split_at(at).1, fuel - 1, out)?;
+    }
+}
+
+// Read `key : value` at the front of `xs` into the kept members.
+fn member(xs: &[Token], fuel: usize, kept: &mut Vec<(Vec<u8>, Vec<Token>)>, index: &mut BTreeMap<Vec<u8>, usize>)
+    -> Option<usize>
+    requires { 1 ≤ fuel }
+    requires { (name : List ℕ) → found name index.old ≡ place name kept.old }
+    ensures { (name : List ℕ) → found name index.new ≡ place name kept.new }
+    ensures {
+        (n : ℕ) → result ≡ Some n → (k : List ℕ) × (v : Val) × (wf v ≡ true)
+            × (take n xs.now ≡ (34, k) ∷ mark 58 ∷ flat v) × (kept.new ≡ putl k (flat (canon v)) kept.old)
+    }
+    ensures within { (n : ℕ) → result ≡ Some n → n ≤ length xs.now }
+{
+    if xs.len() < 2 || xs[0].0 != 34 || !is_mark(&xs[1], b':') { return None; }
+    let mut buf = Vec::new();
+    let n = value(xs.split_at(2).1, fuel - 1, &mut buf)?;
+    let key = xs[0].1.as_slice().to_vec();
+    match index.get(&key) {
+        Some(&i) => {
+            kept[i] = (key, buf);
+        }
+        None => {
+            let _ = index.insert(key.as_slice().to_vec(), kept.len());
+            kept.push((key, buf));
+        }
+    }
+    Some(n + 2)
+}
+
+fn object(xs: &[Token], fuel: usize, out: &mut Vec<Token>) -> Option<usize>
+    requires { 1 ≤ fuel }
+    ensures {
+        (n : ℕ) → result ≡ Some n → (ms : Mems) × (wfm ms ≡ true) × (take n xs.now ≡ flat (obj ms))
+            × (out.new ≡ out.old ++ flat (canon (obj ms)))
+    }
+    ensures within { (n : ℕ) → result ≡ Some n → n ≤ length xs.now }
+{
+    if xs.len() < 2 || !is_mark(&xs[0], b'{') { return None; }
+    if is_mark(&xs[1], b'}') {
+        out.push(mark_of(b'{'));
+        out.push(mark_of(b'}'));
+        return Some(2);
+    }
+    let mut kept: Vec<(Vec<u8>, Vec<Token>)> = Vec::new();
+    let mut index: BTreeMap<Vec<u8>, usize> = BTreeMap::new();
+    let mut at = 1 + member(xs.split_at(1).1, fuel, &mut kept, &mut index)?;
+    loop {
+        if at >= xs.len() { return None; }
+        if is_mark(&xs[at], b'}') { break; }
+        if !is_mark(&xs[at], b',') { return None; }
+        at += 1;
+        at += member(xs.split_at(at).1, fuel, &mut kept, &mut index)?;
+    }
+    out.push(mark_of(b'{'));
+    let (first, rest) = kept.split_first()?;
+    out.push((34, first.0.as_slice().to_vec()));
+    out.push(mark_of(b':'));
+    append(out, &first.1);
+    for m in rest {
+        out.push(mark_of(b','));
+        out.push((34, m.0.as_slice().to_vec()));
+        out.push(mark_of(b':'));
+        append(out, &m.1);
+    }
+    out.push(mark_of(b'}'));
+    Some(at + 1)
+}
+
 /// Keep the first position of each member and the last value for its key.
 /// The budget counts duplicate replacements, with one final stability check.
 pub fn normalize(tokens: Vec<Token>) -> Option<Vec<Token>>
     ensures { result ≡ specs.normalize tokens }
 {
+    if unique(&tokens) { return Some(tokens); }
+    let mut out = Vec::new();
+    if let Some(n) = value(&tokens, DEPTH, &mut out) {
+        if n == tokens.len() { return Some(out); }
+    }
     let mut left = tokens.len();
     let mut current = tokens;
     while left > 0 {

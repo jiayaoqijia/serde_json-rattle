@@ -19,7 +19,10 @@ The [formal definitions](json_value/specs/Lib.antt) separate four questions.
    earlier position and removes the later member. The connection to Rust map insertion is reviewed and
    tested. The formal [fixed point lemma](json_object/specs/Laws.antt) shows that normalizing a
    successful result leaves it unchanged. Each replacement shortens the sequence, so the
-   proof of `sufficient` excludes exhaustion of the iteration budget.
+   proof of `sufficient` excludes exhaustion of the iteration budget. The code does not run these steps one by one.
+   One [scan](json_object/proofs/Scan.antt) shows that no step applies, or a reader resolves each object once.
+   The theorem `normal-flat` in [Tree.antt](json_object/proofs/Tree.antt) proves that this gives the same result
+   as the step-by-step definition, which is unchanged.
 3. `Canonical` requires a valid tape stable under this normalization. Every constructor establishes it.
    This is an internal invariant, unrelated to any external canonical JSON format.
 4. `Reads` relates bytes to the resolved result of decoding. The two branches of the public reader

@@ -8,3 +8,5 @@
 /bench/rust/target/
 /tests/**/Cargo.lock
 /bench/rust/Cargo.lock
+/bench/growth/rust/target/
+/bench/growth/rust/Cargo.lock

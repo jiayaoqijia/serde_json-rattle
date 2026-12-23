@@ -1,0 +1,164 @@
+-- Copyright 2026 The serde_json-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- How a search of `patch` changes when the tape gets one more token in front.
+from Prim.Native.Nat use suc, zero
+from Rattle.core.specs.Traits.Cmp use is_eq, list_cmp, list_eq, nat_cmp
+from Rattle.core.specs.Lemmas.Traits.Cmp use text_total
+from Rattle.std.specs.Collections.BTree use Ascends, altered, has
+from Rattle.std.specs.Lemmas.Ordered use lookup-inserted
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, drop, eqb, false, leb, length, ltb, not, take, true,
+    ℕ, ⊤, ◌&&◌, ◌++◌, ◌+◌, ◌-◌, ◌∷◌, ◌||◌, ◌≡◌, ◌<◌, ◌≤◌, refl
+from native.List use get_elem?, lengths, take_left, length-eq-zero_iff
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_back
+from std.Path use ap, sym, ◌∙◌
+from Rattle.json_object.specs use Bytes, Token, Tape, change, closes, find, matches, opens, patch, seek
+from Rattle.json_object.specs.Scan use Clear, Keys, hit, level
+
+pub seek-shift : (s : Bool) (k : Bytes) (xs : Tape) (d i : ℕ) → seek s k d i xs ≡ i + seek s k d 0 xs
+seek-shift s k [] d i = omega
+seek-shift s k (t ∷ ts) d i =
+    let d2 = cond (opens t.0) (d + 1) (cond (closes t.0) (d - 1) d) in
+    grind (seek-shift s k ts d2 (i + 1), seek-shift s k ts d2 1)
+
+pub hit-nil : (k : Bytes) (d : ℕ) → hit k d [] ≡ false
+hit-nil k d = refl
+
+pub hit-close-top : (k : Bytes) (t : Token) (xs : Tape) → closes t.0 ≡ true → hit k zero (t ∷ xs) ≡ false
+hit-close-top k t xs c = grind
+
+pub hit-close : (k : Bytes) (d : ℕ) (t : Token) (xs : Tape) → closes t.0 ≡ true
+    → hit k (suc d) (t ∷ xs) ≡ hit k d xs
+hit-close k d t xs c = grind (seek-shift true k xs d 1)
+
+pub hit-open : (k : Bytes) (d : ℕ) (t : Token) (xs : Tape) → opens t.0 ≡ true
+    → hit k d (t ∷ xs) ≡ hit k (suc d) xs
+hit-open k d t xs o = grind (seek-shift true k xs (d + 1) 1)
+
+pub hit-comma-top : (k : Bytes) (t : Token) (xs : Tape) → eqb t.0 44 ≡ true
+    → hit k zero (t ∷ xs) ≡ (matches k xs || hit k zero xs)
+hit-comma-top k t xs c = grind (seek-shift true k xs 0 1)
+
+pub hit-comma : (k : Bytes) (d : ℕ) (t : Token) (xs : Tape) → eqb t.0 44 ≡ true
+    → hit k (suc d) (t ∷ xs) ≡ hit k (suc d) xs
+hit-comma k d t xs c = grind (seek-shift true k xs (suc d) 1)
+
+pub hit-other : (k : Bytes) (d : ℕ) (t : Token) (xs : Tape)
+    → opens t.0 ≡ false → closes t.0 ≡ false → eqb t.0 44 ≡ false
+    → hit k d (t ∷ xs) ≡ hit k d xs
+hit-other k d t xs o c m = grind (seek-shift true k xs d 1)
+
+pub patch-miss : (t u : Token) (body : Tape) → hit t.1 zero body ≡ false → patch (t ∷ u ∷ body) ≡ None
+patch-miss t u body h = grind
+
+pub patch-short : (t : Token) → patch (t ∷ []) ≡ None
+patch-short t = refl
+
+pub patch-tag : (t u : Token) (body : Tape) → (eqb t.0 34 && eqb u.0 58) ≡ false
+    → patch (t ∷ u ∷ body) ≡ None
+patch-tag t u body h = grind
+
+pub clear-nil : Clear []
+clear-nil prefix = refl
+
+pub clear-step : (t : Token) (xs : Tape) → patch (t ∷ xs) ≡ None → Clear xs → Clear (t ∷ xs)
+clear-step t xs p c prefix = grind (c (prefix ++ [ t ]))
+
+pub level-empty : (k : Bytes) (d : ℕ) → level k d [] [] ≡ false
+level-empty k zero = refl
+level-empty k (suc d) = refl
+
+pub level-push : (k : Bytes) (d : ℕ) (cur new : Keys) (outer : List Keys)
+    → level k (suc d) new (outer ++ [ cur ]) ≡ level k d cur outer
+level-push k d cur new outer =
+    let len : length (outer ++ [ cur ]) - 1 ≡ length outer = grind (lengths) in
+    let top : get_elem? (outer ++ [ cur ]) (length (outer ++ [ cur ]) - 1) ≡ Some cur =
+        at_back outer [ cur ] _ 0 (omega (len)) in
+    let rest : take (length (outer ++ [ cur ]) - 1) (outer ++ [ cur ]) ≡ outer =
+        ap (λ n. take n (outer ++ [ cur ])) len ∙ take_left outer [ cur ] in
+    grind (top, rest)
+
+-- ---- One step of the pass, from a tape to the tape with one more token in front
+
+abbrev pub Lvl : Tape → Keys → List Keys → Type 0
+Lvl xs cur outer = (d : ℕ) (k : Bytes) → level k d cur outer ≡ hit k d xs
+
+pub eq-cmp : (xs ys : Bytes) → is_eq (list_cmp nat_cmp xs ys) ≡ list_eq eqb ys xs
+eq-cmp [] [] = refl
+eq-cmp [] (_ ∷ _) = refl
+eq-cmp (_ ∷ _) [] = refl
+eq-cmp (x ∷ xs) (y ∷ ys) = grind (eq-cmp xs ys)
+
+pub lv-close : (t : Token) (xs : Tape) (cur c2 : Keys) (outer o2 : List Keys) → closes t.0 ≡ true
+    → c2 ≡ [] → o2 ≡ outer ++ [ cur ] → Lvl xs cur outer → Lvl (t ∷ xs) c2 o2
+lv-close t xs cur c2 outer o2 c e2 eo l zero k = grind (e2, hit-close-top k t xs c)
+lv-close t xs cur c2 outer o2 c e2 eo l (suc d) k =
+    ap (level k (suc d) c2) eo ∙ level-push k d cur c2 outer ∙ l d k ∙ sym (hit-close k d t xs c)
+
+pub lv-open : (t : Token) (xs : Tape) (cur s : Keys) (outer o2 : List Keys) → opens t.0 ≡ true
+    → get_elem? outer (length outer - 1) ≡ Some s → o2 ≡ take (length outer - 1) outer
+    → Lvl xs cur outer → Lvl (t ∷ xs) s o2
+lv-open t xs cur s outer o2 o g eo l d k =
+    let u : level k (suc d) cur outer ≡ level k d s (take (length outer - 1) outer) = grind (g) in
+    ap (level k d s) eo ∙ sym u ∙ l (suc d) k ∙ sym (hit-open k d t xs o)
+
+pub lv-open-none : (t : Token) (xs : Tape) (cur c2 : Keys) (outer o2 : List Keys) → opens t.0 ≡ true
+    → length outer ≡ 0 → c2 ≡ [] → o2 ≡ take (length outer - 1) outer
+    → Lvl xs cur outer → Lvl (t ∷ xs) c2 o2
+lv-open-none t xs cur c2 outer o2 o n e2 eo l d k =
+    let none : outer ≡ [] = (length-eq-zero_iff outer).0 n in
+    let o2nil : o2 ≡ [] = eo ∙ ap (λ z. take (length z - 1) z) none in
+    let old : level k (suc d) cur outer ≡ false = ap (level k (suc d) cur) none in
+    ap (λ z. level k d z o2) e2 ∙ ap (level k d []) o2nil ∙ level-empty k d
+      ∙ sym old ∙ l (suc d) k ∙ sym (hit-open k d t xs o)
+
+pub lv-comma-skip : (t : Token) (xs : Tape) (cur : Keys) (outer : List Keys) → eqb t.0 44 ≡ true
+    → ((k : Bytes) → matches k xs ≡ false) → Lvl xs cur outer → Lvl (t ∷ xs) cur outer
+lv-comma-skip t xs cur outer c m l zero k = grind (l zero k, hit-comma-top k t xs c, m k)
+lv-comma-skip t xs cur outer c m l (suc d) k = l (suc d) k ∙ sym (hit-comma k d t xs c)
+
+pub lv-comma-add : (t a b : Token) (xs rest : Tape) (cur c2 : Keys) (outer : List Keys) (key : Bytes)
+    → eqb t.0 44 ≡ true → xs ≡ a ∷ b ∷ rest → a.0 ≡ 34 → b.0 ≡ 58 → key ≡ a.1
+    → Ascends (list_cmp nat_cmp) cur
+    → c2 ≡ altered (list_cmp nat_cmp key) (Some (key, tt)) (Some tt) cur
+    → Lvl xs cur outer → Lvl (t ∷ xs) c2 outer
+lv-comma-add t a b xs rest cur c2 outer key c ex ea eb ek asc e2 l zero k =
+    let ins = lookup-inserted text_total key tt k cur asc in
+    let m : matches k xs ≡ (eqb a.0 34 && eqb b.0 58 && list_eq eqb a.1 k) = ap (matches k) ex in
+    grind (e2, ins, eq-cmp k key, ek, ea, eb, m, l zero k, hit-comma-top k t xs c)
+lv-comma-add t a b xs rest cur c2 outer key c ex ea eb ek asc e2 l (suc d) k =
+    l (suc d) k ∙ sym (hit-comma k d t xs c)
+
+pub lv-other : (t : Token) (xs : Tape) (cur : Keys) (outer : List Keys)
+    → opens t.0 ≡ false → closes t.0 ≡ false → eqb t.0 44 ≡ false
+    → Lvl xs cur outer → Lvl (t ∷ xs) cur outer
+lv-other t xs cur outer o c m l d k = l d k ∙ sym (hit-other k d t xs o c m)
+
+pub matches-short : (k : Bytes) (xs : Tape) → length xs ≤ 1 → matches k xs ≡ false
+matches-short k [] s = refl
+matches-short k (a ∷ []) s = refl
+matches-short k (a ∷ b ∷ rest) s = absurd (omega only (s))
+
+pub matches-tag : (k : Bytes) (a b : Token) (rest : Tape) → (eqb a.0 34 && eqb b.0 58) ≡ false
+    → matches k (a ∷ b ∷ rest) ≡ false
+matches-tag k a b rest e = grind (e)
+
+pub pn-tag : (t : Token) (xs : Tape) → eqb t.0 34 ≡ false → patch (t ∷ xs) ≡ None
+pn-tag t [] e = refl
+pn-tag t (u ∷ body) e = patch-tag t u body (grind (e))
+
+pub pn-miss : (t u : Token) (body : Tape) (cur : Keys) (outer : List Keys) → u.0 ≡ 58
+    → Lvl (u ∷ body) cur outer → has (list_cmp nat_cmp t.1) cur ≡ false → patch (t ∷ u ∷ body) ≡ None
+pn-miss t u body cur outer e l h =
+    let near : hit t.1 zero (u ∷ body) ≡ false = sym (l zero t.1) ∙ h in
+    let far : hit t.1 zero body ≡ false = sym (hit-other t.1 zero u body (grind (e)) (grind (e)) (grind (e))) ∙ near in
+    patch-miss t u body far
+
+
+pub lv-eq : (xs : Tape) (a c : Keys) (b d : List Keys) → Lvl xs a b → c ≡ a → d ≡ b → Lvl xs c d
+lv-eq xs a c b d l e1 e2 n k = ap (λ z. level k n z d) e1 ∙ ap (level k n a) e2 ∙ l n k
+
+pub matches-not-key : (k : Bytes) (a : Token) (rest : Tape) → ¬ (a.0 ≡ 34) → matches k (a ∷ rest) ≡ false
+matches-not-key k a [] n = refl
+matches-not-key k a (b ∷ more) n = grind (n)

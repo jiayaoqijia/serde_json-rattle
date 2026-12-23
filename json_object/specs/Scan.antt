@@ -1,0 +1,31 @@
+-- Copyright 2026 The serde_json-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What one pass from the end of a tape knows about the searches of `patch`.
+-- At each depth it keeps the keys that a search from that depth would find.
+from Prim.Native.Nat use suc, zero
+from Rattle.core.specs.Traits.Cmp use list_cmp, list_eq, nat_cmp
+from Rattle.std.specs.Collections.BTree use has
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, drop, eqb, false, leb, length, ltb, not, take, true,
+    ℕ, ⊤, ◌&&◌, ◌++◌, ◌+◌, ◌-◌, ◌∷◌, ◌||◌, ◌≡◌, ◌<◌, ◌≤◌
+from native.List use get_elem?
+from Rattle.json_object.specs use Bytes, Token, Tape, change, closes, find, matches, opens, patch, seek
+
+abbrev pub Keys : Type 0
+Keys = List (Bytes × ⊤)
+
+-- A search for this key from this depth finds a later member.
+abbrev pub hit : Bytes → ℕ → Tape → Bool
+hit key depth xs = ltb (seek true key depth 0 xs) (length xs)
+
+-- The keys at a depth: the current set, then the sets on the stack, last first.
+abbrev pub level : Bytes → ℕ → Keys → List Keys → Bool
+level key zero cur outer = has (list_cmp nat_cmp key) cur
+level key (suc d) cur outer = elim (get_elem? outer (length outer - 1)) [
+  | None ↦ false
+  | Some s ↦ level key d s (take (length outer - 1) outer)
+]
+
+abbrev pub Clear : Tape → Type 0
+Clear xs = (prefix : Tape) → change prefix xs ≡ None
