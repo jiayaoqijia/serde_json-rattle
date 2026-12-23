@@ -2,7 +2,7 @@
 <h1 align="center">serde_json-rattle</h1>
 <p align="center"><strong>Read and write JSON with a checked value round trip</strong><br />
 Numbers retain their spelling. The last value wins for a repeated object key.<br />
-No typed Serde integration or streaming. Navigation is tested. Wide objects can be expensive.</p>
+No typed Serde integration or streaming. Navigation is tested. Each object's keys are resolved in one pass.</p>
 <p align="center">
   <a href="#formal-verification"><img src="https://img.shields.io/badge/value_readback-proved-18634b" alt="Value readback proved" /></a>
   <a href="#tests"><img src="https://img.shields.io/badge/value_cases-150089-255da3" alt="150,089 value cases" /></a>
@@ -98,6 +98,8 @@ flowchart LR
 - The [object proof](json_object/specs/Laws.antt) shows that applying duplicate resolution again
   leaves its result unchanged. The [value proof](json_value/specs/Lib.antt) combines this fact with
   the token proof. The writer takes no caller preconditions.
+- The fast [duplicate resolution](json_object/src/lib.rt) is proved equal to the step-by-step
+  [definition](json_object/specs/Lib.antt), which the contracts still name.
 - The reverse direction can change the input bytes. Whitespace, string escapes and redundant
   members can all disappear. Raw JSON callers can keep the original spelling instead.
 
@@ -128,6 +130,11 @@ Owned values store tokens in document order. Opening and closing punctuation del
 The writer walks the list once, and a view skips over a nested child with a depth counter.
 The reader checks syntax and UTF-8 before resolving duplicates, so an invalid overwritten value
 still fails. It checks the final representation again before constructing an immutable value.
+
+Duplicate resolution first scans the tokens once from right to left. It keeps a set of the keys seen at each open
+level, so it costs O(n log n). Most documents have no repeated key, and the scan then proves that resolution leaves
+them unchanged. Otherwise a reader walks the document once. Each object keeps its members in first insertion order
+and finds a repeated key in a `BTreeMap` from key to position. The later value replaces the earlier one in place.
 
 ### Raw document scanner
 
@@ -182,7 +189,11 @@ Use `//serde_json:serde_json` for the borrowed API below.
 No schema-driven Serde traits, streaming, pretty printing, floating-point conversion or error locations.
 Duplicate names follow the crate's last-value rule. The owned reader retains first insertion order
 like the crate's `preserve_order` feature. The crate defaults to sorted keys. Exact number spellings
-can exceed another reader's magnitude or precision limits. Duplicate resolution can take cubic time.
+can exceed another reader's magnitude or precision limits. In a document that repeats a key, each object
+copies its members once more, so nested content is copied once for each object round it: 46 kB, a list of 20,000 numbers
+inside 1,000 objects, took 0.55 s, and 3.6 ms when no key was repeated. A document that repeats a key and nests deeper
+than 1,024 levels falls back to the slow step-by-step resolution: 8 kB with a key 1,000 times took 0.1 s. The crate
+stops at 128 levels by default. So limit the length of a document from strangers, and its nesting.
 
 For a separate parser and serializer see
 [rattle-seeds/json](https://github.com/apenugon/rattle-seeds/tree/93962b78623c50eece71e7803cc2682968bd0d36/json).
@@ -205,7 +216,7 @@ The [plugin](.claude-plugin/plugin.json) packages it for Claude Code.
 | [serde_json/specs](serde_json/specs) | Recognition rules and independent lemmas |
 | [serde_json/proofs](serde_json/proofs) | Loop invariant and tactics |
 | [tests](tests) | Rust vector generator and Rattle comparison driver |
-| [bench](bench) | Shared timing loop with separate entry points |
+| [bench](bench) | Shared timing loop with separate entry points, and the [growth](bench/growth) drivers |
 
 ## Tests
 
@@ -268,6 +279,30 @@ These timings exclude byte input conversion. They say little about other documen
 bazel run //bench
 (cd bench/rust && cargo run --release)
 (cd bench/rust && RUSTFLAGS="-C target-feature=+avx2" cargo run --release)
+```
+
+### Growth
+
+Each row times `json_value::from_slice` on one shape at n, 2n and 4n copies, best of three runs of the best of seven.
+The ratio is the 4n time over the 2n time, so 2.0 means linear. The [crate](bench/growth/rust) reads the same inputs
+into `serde_json::Value` with its depth limit lifted. Both ran pinned to one core of the machine above, with `taskset -c
+30`, while other jobs ran. `/proc/loadavg` read 7.80 at the start and 2.75 at the end.
+
+| Shape | n | n (ms) | 2n (ms) | 4n (ms) | Ratio | Crate ratio |
+|:--|--:|--:|--:|--:|--:|--:|
+| Many keys, `{"k0":1,...}` | 1,024 keys | 0.38 | 0.76 | 1.47 | 1.94 | 2.12 |
+| Duplicate keys, `{"a":1,"a":1,...}` | 512 keys | 0.11 | 0.21 | 0.43 | 2.02 | 1.96 |
+| Deep objects, `{"a":{"a":...1}}` | 2,048 levels | 0.39 | 0.78 | 1.52 | 1.95 | 1.98 |
+| Long array, `[1,1,...]` | 32,768 items | 3.66 | 7.35 | 15.96 | 2.17 | 1.97 |
+| Long string | 2 MiB | 5.69 | 11.42 | 22.36 | 1.96 | 2.12 |
+| Many escapes, `"\n\u0061..."` | 512 Ki pairs | 15.37 | 30.71 | 61.03 | 1.99 | 2.04 |
+
+Before this change the first three rows had a ratio of 4. With 1,024 keys the reader took 10.3 ms, with 512 duplicate
+keys 11.8 ms and with 2,048 levels 30.7 ms.
+
+```bash
+bazel run //bench/growth
+(cd bench/growth/rust && cargo run --release)
 ```
 
 ## FAQ

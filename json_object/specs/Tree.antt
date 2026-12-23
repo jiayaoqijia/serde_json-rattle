@@ -1,0 +1,155 @@
+-- Copyright 2026 The serde_json-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- A tape that holds one value, read as a tree. Normalizing it keeps each key at
+-- its first place with its last value, inside out: `canon` says this at once.
+from Prim.Native.Nat use suc, zero
+from Rattle.core.specs.Traits.Cmp use list_cmp, list_eq, nat_cmp
+from Rattle.std.specs.Collections.BTree use lookup
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, eqb, false, length, not, true,
+    ℕ, ◌&&◌, ◌++◌, ◌∷◌, ◌||◌
+from Rattle.json_object.specs use Bytes, Token, Tape
+
+mutual
+  pub data Val : Type 0 where
+    atom : ℕ → Bytes → Val
+    arr : Elems → Val
+    obj : Mems → Val
+
+  pub data Elems : Type 0 where
+    enil : Elems
+    econs : Val → Elems → Elems
+
+  pub data Mems : Type 0 where
+    mnil : Mems
+    mcons : Bytes → Val → Mems → Mems
+
+-- A value of one token is no bracket, brace, comma or colon.
+abbrev pub plain : ℕ → Bool
+plain g = not (eqb g 91 || eqb g 93 || eqb g 123 || eqb g 125 || eqb g 44 || eqb g 58)
+
+abbrev pub mark : ℕ → Token
+mark g = (g, [])
+
+-- `items` and `fields` spell a whole list; `more` and `others` put a comma
+-- before each element or member.
+abbrev mutual
+  pub flat : Val → Tape
+  flat (atom g p) = [ (g, p) ]
+  flat (arr es) = mark 91 ∷ items es ++ [ mark 93 ]
+  flat (obj ms) = mark 123 ∷ fields ms ++ [ mark 125 ]
+
+  pub items : Elems → Tape
+  items enil = []
+  items (econs v rest) = flat v ++ more rest
+
+  pub more : Elems → Tape
+  more enil = []
+  more (econs v rest) = mark 44 ∷ flat v ++ more rest
+
+  pub fields : Mems → Tape
+  fields mnil = []
+  fields (mcons k v rest) = (34, k) ∷ mark 58 ∷ flat v ++ others rest
+
+  pub others : Mems → Tape
+  others mnil = []
+  others (mcons k v rest) = mark 44 ∷ (34, k) ∷ mark 58 ∷ flat v ++ others rest
+
+abbrev mutual
+  pub wf : Val → Bool
+  wf (atom g p) = plain g
+  wf (arr es) = wfe es
+  wf (obj ms) = wfm ms
+
+  pub wfe : Elems → Bool
+  wfe enil = true
+  wfe (econs v rest) = wf v && wfe rest
+
+  pub wfm : Mems → Bool
+  wfm mnil = true
+  wfm (mcons k v rest) = wf v && wfm rest
+
+abbrev pub haskey : Bytes → Mems → Bool
+haskey k mnil = false
+haskey k (mcons j v rest) = list_eq eqb j k || haskey k rest
+
+-- Insert in order: a key that is there gets the new value in its place.
+abbrev pub put : Bytes → Val → Mems → Mems
+put k v mnil = mcons k v mnil
+put k v (mcons j w rest) = cond (list_eq eqb j k) (mcons j v rest) (mcons j w (put k v rest))
+
+abbrev pub dedup : Mems → Mems → Mems
+dedup acc mnil = acc
+dedup acc (mcons k v rest) = dedup (put k v acc) rest
+
+abbrev pub mapp : Mems → Mems → Mems
+mapp mnil ys = ys
+mapp (mcons k v rest) ys = mcons k v (mapp rest ys)
+
+abbrev mutual
+  pub canon : Val → Val
+  canon (atom g p) = atom g p
+  canon (arr es) = arr (canone es)
+  canon (obj ms) = obj (dedup mnil (canonm ms))
+
+  pub canone : Elems → Elems
+  canone enil = enil
+  canone (econs v rest) = econs (canon v) (canone rest)
+
+  pub canonm : Mems → Mems
+  canonm mnil = mnil
+  canonm (mcons k v rest) = mcons k (canon v) (canonm rest)
+
+-- No object has a key twice.
+abbrev mutual
+  pub single : Val → Bool
+  single (atom g p) = true
+  single (arr es) = singlee es
+  single (obj ms) = singlem ms
+
+  pub singlee : Elems → Bool
+  singlee enil = true
+  singlee (econs v rest) = single v && singlee rest
+
+  pub singlem : Mems → Bool
+  singlem mnil = true
+  singlem (mcons k v rest) = not (haskey k rest) && single v && singlem rest
+
+-- ---- What the reader keeps for an object: each key with the tape of its value
+
+abbrev pub Kept : Type 0
+Kept = List (Bytes × Tape)
+
+abbrev pub shown : Mems → Kept
+shown mnil = []
+shown (mcons k v rest) = (k, flat v) ∷ shown rest
+
+abbrev pub putl : Bytes → Tape → Kept → Kept
+putl k c [] = [ (k, c) ]
+putl k c (p ∷ rest) = cond (list_eq eqb p.0 k) ((k, c) ∷ rest) (p ∷ putl k c rest)
+
+abbrev pub later : Option ℕ → Option ℕ
+later None = None
+later (Some i) = Some (suc i)
+
+-- The first place of a key.
+abbrev pub place : Bytes → Kept → Option ℕ
+place k [] = None
+place k (p ∷ rest) = cond (list_eq eqb p.0 k) (Some 0) (later (place k rest))
+
+abbrev pub emitted : Kept → Tape
+emitted [] = []
+emitted (p ∷ rest) = mark 44 ∷ (34, p.0) ∷ mark 58 ∷ p.1 ++ emitted rest
+
+abbrev pub emit : Kept → Tape
+emit [] = []
+emit (p ∷ rest) = (34, p.0) ∷ mark 58 ∷ p.1 ++ emitted rest
+
+abbrev pub esnoc : Elems → Val → Elems
+esnoc enil v = econs v enil
+esnoc (econs w rest) v = econs w (esnoc rest v)
+
+-- Where an index of keys says a key is.
+abbrev pub found : Bytes → List (Bytes × ℕ) → Option ℕ
+found k index = lookup (list_cmp nat_cmp k) index

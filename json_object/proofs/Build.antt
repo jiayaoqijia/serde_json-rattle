@@ -1,0 +1,150 @@
+-- Copyright 2026 The serde_json-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What the reader of trees builds: lists that grow at the end, and the kept
+-- members of an object with an index of their places.
+from Prim.Native.Nat use suc, zero
+from Rattle.core.specs.Traits.Cmp use is_eq, list_cmp, list_eq, nat_cmp
+from Rattle.core.specs.Lemmas.Traits.Cmp use text_total
+from Rattle.std.specs.Collections.BTree use Ascends, altered, lookup
+from Rattle.std.specs.Lemmas.Ordered use lookup-inserted
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, drop, eqb, false, length, not, take, true,
+    ℕ, ◌&&◌, ◌++◌, ◌+◌, ◌-◌, ◌∷◌, ◌||◌, ◌≡◌, ◌<◌, ◌≤◌, refl
+from native.List use set, lengths
+from std.List use append_assoc, append-nil
+from std.Path use ap, sym, ◌∙◌
+from std.Logic use ◌≢◌
+from Rattle.json_object.specs use Bytes, Token, Tape
+from Rattle.json_object.specs.Tree use
+    Val, atom, arr, obj, Elems, enil, econs, Mems, mnil, mcons, mark, flat, items, more, fields, others,
+    wf, wfe, wfm, put, dedup, mapp, canon, canone, canonm, Kept, shown, putl, later, place, emit, emitted,
+    esnoc, found
+from Rattle.json_object.crate.proofs.Tree use key-eq, key-refl, key-sym, key-swap, others-mapp, canonm-mapp, dedup-mapp, wfm-mapp
+from Rattle.json_object.crate.proofs.Scan use eq-cmp
+
+-- ---- Arrays
+
+pub more-esnoc : (es : Elems) (v : Val) → more (esnoc es v) ≡ more es ++ (mark 44 ∷ flat v)
+more-esnoc enil v = ap (λ z. mark 44 ∷ z) (append-nil (flat v))
+more-esnoc (econs w rest) v = grind (more-esnoc rest v, append_assoc)
+
+pub items-esnoc : (v0 : Val) (es : Elems) (v : Val)
+    → items (econs v0 (esnoc es v)) ≡ items (econs v0 es) ++ (mark 44 ∷ flat v)
+items-esnoc v0 es v = ap (λ z. flat v0 ++ z) (more-esnoc es v) ∙ sym (append_assoc (flat v0) (more es) (mark 44 ∷ flat v))
+
+pub canone-esnoc : (es : Elems) (v : Val) → canone (esnoc es v) ≡ esnoc (canone es) (canon v)
+canone-esnoc enil v = refl
+canone-esnoc (econs w rest) v = ap (econs (canon w)) (canone-esnoc rest v)
+
+pub wfe-esnoc : (es : Elems) (v : Val) → wfe (esnoc es v) ≡ (wfe es && wf v)
+wfe-esnoc enil v = grind
+wfe-esnoc (econs w rest) v = grind (wfe-esnoc rest v)
+
+-- ---- Objects
+
+pub fields-snoc : (n0 : Bytes) (v0 : Val) (r : Mems) (k : Bytes) (v : Val)
+    → fields (mcons n0 v0 (mapp r (mcons k v mnil))) ≡ fields (mcons n0 v0 r) ++ (mark 44 ∷ (34, k) ∷ mark 58 ∷ flat v)
+fields-snoc n0 v0 r k v =
+    let tail : others (mapp r (mcons k v mnil)) ≡ others r ++ (mark 44 ∷ (34, k) ∷ mark 58 ∷ flat v) =
+        others-mapp r (mcons k v mnil) ∙ ap (λ z. others r ++ z) (append-nil (mark 44 ∷ (34, k) ∷ mark 58 ∷ flat v)) in
+    grind (tail, append_assoc)
+
+pub dedup-snoc : (ms : Mems) (k : Bytes) (v : Val)
+    → dedup mnil (canonm (mapp ms (mcons k v mnil))) ≡ put k (canon v) (dedup mnil (canonm ms))
+dedup-snoc ms k v = ap (dedup mnil) (canonm-mapp ms (mcons k v mnil)) ∙ dedup-mapp (canonm ms) (mcons k (canon v) mnil) mnil
+
+pub shown-put : (k : Bytes) (v : Val) (a : Mems) → shown (put k v a) ≡ putl k (flat v) (shown a)
+shown-put k v mnil = refl
+shown-put k v (mcons j w r) = go (list_eq eqb j k) refl (shown-put k v r)
+  where
+    go : (b : Bool) → list_eq eqb j k ≡ b → shown (put k v r) ≡ putl k (flat v) (shown r)
+        → shown (put k v (mcons j w r)) ≡ putl k (flat v) (shown (mcons j w r))
+    go true e ih = grind (e, key-eq j k e)
+    go false e ih = grind (e, ih)
+
+pub emit-shown : (m : Mems) → emit (shown m) ≡ fields m
+emit-shown mnil = refl
+emit-shown (mcons k v r) = grind (emitted-shown r)
+  where
+    emitted-shown : (x : Mems) → emitted (shown x) ≡ others x
+    emitted-shown mnil = refl
+    emitted-shown (mcons j w y) = grind (emitted-shown y)
+
+pub place-below : (k : Bytes) (l : Kept) (i : ℕ) → place k l ≡ Some i → i < length l
+place-below k [] i e = absurd (grind only (e))
+place-below k (p ∷ rest) i e = go (list_eq eqb p.0 k) refl (place k rest) refl (place-below k rest)
+  where
+    go : (b : Bool) → list_eq eqb p.0 k ≡ b → (o : Option ℕ) → place k rest ≡ o
+        → ((j : ℕ) → place k rest ≡ Some j → j < length rest) → i < length (p ∷ rest)
+    go true b o r ih = grind (b, e)
+    go false b None r ih = absurd (grind (b, e, r))
+    go false b (Some j) r ih = grind (b, e, r, ih j r)
+
+pub putl-at : (k : Bytes) (c : Tape) (l : Kept) (i : ℕ) → place k l ≡ Some i → putl k c l ≡ set l i (k, c)
+putl-at k c [] i e = absurd (grind only (e))
+putl-at k c (p ∷ rest) i e = go (list_eq eqb p.0 k) refl i e (putl-at k c rest)
+  where
+    go : (b : Bool) → list_eq eqb p.0 k ≡ b → (i : ℕ) → place k (p ∷ rest) ≡ Some i
+        → ((j : ℕ) → place k rest ≡ Some j → putl k c rest ≡ set rest j (k, c))
+        → putl k c (p ∷ rest) ≡ set (p ∷ rest) i (k, c)
+    go true b zero e ih = grind (b)
+    go true b (suc j) e ih = absurd (grind (b, e))
+    go false b zero e ih = absurd (grind (b, e, later-some (place k rest)))
+      where
+        later-some : (o : Option ℕ) → later o ≢ Some 0
+        later-some None q = grind only (q)
+        later-some (Some m) q = grind only (q)
+    go false b (suc j) e ih = grind (b, ih j (grind (b, e, later-inj (place k rest) j)))
+      where
+        later-inj : (o : Option ℕ) (j : ℕ) → later o ≡ Some (suc j) → o ≡ Some j
+        later-inj None j q = absurd (grind only (q))
+        later-inj (Some m) j q = grind only (q)
+
+pub putl-none : (k : Bytes) (c : Tape) (l : Kept) → place k l ≡ None → putl k c l ≡ l ++ [ (k, c) ]
+putl-none k c [] e = refl
+putl-none k c (p ∷ rest) e = go (list_eq eqb p.0 k) refl (putl-none k c rest)
+  where
+    go : (b : Bool) → list_eq eqb p.0 k ≡ b → (place k rest ≡ None → putl k c rest ≡ rest ++ [ (k, c) ])
+        → putl k c (p ∷ rest) ≡ (p ∷ rest) ++ [ (k, c) ]
+    go true b ih = absurd (grind (b, e))
+    go false b ih = grind (b, ih (grind (b, e, later-none (place k rest))))
+      where
+        later-none : (o : Option ℕ) → later o ≡ None → o ≡ None
+        later-none None q = refl
+        later-none (Some m) q = absurd (grind only (q))
+
+pub later-some : (o : Option ℕ) → later o ≢ Some 0
+later-some None q = grind only (q)
+later-some (Some m) q = grind only (q)
+
+pub later-inj : (o : Option ℕ) (j : ℕ) → later o ≡ Some (suc j) → o ≡ Some j
+later-inj None j q = absurd (grind only (q))
+later-inj (Some m) j q = grind only (q)
+
+pub place-set : (k : Bytes) (c : Tape) (l : Kept) (i : ℕ) → place k l ≡ Some i
+    → (name : Bytes) → place name (set l i (k, c)) ≡ place name l
+place-set k c [] i e name = absurd (grind only (e))
+place-set k c (p ∷ rest) i e name = go (list_eq eqb p.0 k) refl i e (place-set k c rest)
+  where
+    go : (b : Bool) → list_eq eqb p.0 k ≡ b → (i : ℕ) → place k (p ∷ rest) ≡ Some i
+        → ((j : ℕ) → place k rest ≡ Some j → (name : Bytes) → place name (set rest j (k, c)) ≡ place name rest)
+        → place name (set (p ∷ rest) i (k, c)) ≡ place name (p ∷ rest)
+    go true b zero e ih = grind (b, key-swap p.0 k name b)
+    go true b (suc j) e ih = absurd (grind (b, e))
+    go false b zero e ih = absurd (later-some (place k rest) (grind (b, e)))
+    go false b (suc j) e ih = grind (b, ih j (later-inj (place k rest) j (grind (b, e))) name)
+
+pub place-snoc : (k : Bytes) (c : Tape) (l : Kept) → place k l ≡ None
+    → (name : Bytes) → place name (l ++ [ (k, c) ]) ≡ cond (list_eq eqb k name) (Some (length l)) (place name l)
+place-snoc k c [] e name = grind
+place-snoc k c (p ∷ rest) e name =
+    let away : list_eq eqb p.0 k ≡ false = grind (e) in
+    let ih = place-snoc k c rest (grind (e, away)) name in
+    grind (ih, away, key-swap p.0 name k, key-sym name k)
+
+pub found-ins : (k : Bytes) (n : ℕ) (index : List (Bytes × ℕ)) (name : Bytes) → Ascends (list_cmp nat_cmp) index
+    → found name (altered (list_cmp nat_cmp k) (Some (k, n)) (Some n) index)
+      ≡ cond (list_eq eqb k name) (Some n) (found name index)
+found-ins k n index name asc =
+    lookup-inserted text_total k n name index asc ∙ ap (λ b. cond b (Some n) (found name index)) (eq-cmp name k)

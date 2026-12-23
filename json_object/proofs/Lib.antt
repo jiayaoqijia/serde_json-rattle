@@ -3,6 +3,416 @@
 
 from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
+pub mod Scan
+pub mod Tree
+pub mod Build
 from Rattle.core.specs.Lemmas.Auto use auto
 from std.List use append_assoc, append-nil
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use inl, inr, List, None, Some, [], take, ◌++◌, drop, eqb, false, length, true, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≤◌
+from std.Path use ap, refl, sym, ◌∙◌
+from native.List use get_elem?, drop-length, drop_of_length-le, lengths
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_clones
+from Rattle.json_object.crate.needs use unique-loop-i-init-goal, unique-loop-i-preserved-goal,
+    value-returns-then-is_plain-goal, value-returns-then-t-eq91-goal, value-returns-then-t-eq123-goal,
+    normalize-returns-then-n-len-goal,
+    object-returns-then-is_mark-goal, object-loop-at-init-goal, object-loop-at-preserved-goal, object-returns-goal,
+    member-in_bounds-value-goal, member-returns-goal, member-returns-clause-unnamed-2-goal,
+    array-returns-then-is_mark-goal, array-loop-at-init-goal, array-returns-then-is_mark-2-goal, array-loop-at-preserved-goal
+from Rattle.json_object.specs.Tree use Val, atom, arr, obj, enil, econs, esnoc, mark, flat, items, canon, canone, wf, wfe
+from Rattle.json_object.crate.proofs.Build use items-esnoc, canone-esnoc, wfe-esnoc, place-below, place-set, place-snoc,
+    putl-at, putl-none, found-ins
+from Rattle.json_object.specs.Tree use found, place, putl, mnil, mcons, mapp, shown, dedup, canonm, fields, emit, emitted, wfm
+from Rattle.json_object.crate.proofs.Build use fields-snoc, dedup-snoc, shown-put, emit-shown
+from Rattle.json_object.crate.proofs.Tree use wfm-mapp, normal-flat
+from Rattle.json_object.specs use normalize
+from native.List use take-length
+from Rattle.core.specs.Traits.Cmp use list_eq
+from native.List use set
+from std.Bool use cond
+from native.List use take-add
+from std.List use append_assoc, append-nil
+from Rattle.core.specs.Lemmas.Unsafe.Elements use take_next
+from Rattle.json_object.specs use Token, Tape, change, patch, matches, closes, opens
+from Rattle.json_object.specs.Scan use Clear, Keys, hit, level
+from Rattle.json_object.crate.proofs.Scan use
+    Lvl, clear-step, level-empty, lv-close, lv-open, lv-open-none, lv-comma-skip, lv-comma-add, lv-other, lv-eq,
+    matches-short, matches-tag, matches-not-key, pn-tag, pn-miss, patch-short, patch-tag
+
 pub ruleset default_tactic = (auto, append_assoc, append-nil)
+
+pub unique-loop-i-init {𝓁} : unique-loop-i-init-goal {𝓁}
+unique-loop-i-init known =
+    let xs = known.args.xs.now in
+    let n : known.len-i.result ≡ length xs = known.len-i.ensures.value in
+    let dnil : drop known.len-i.result xs ≡ [] = ap (λ z. drop z xs) n ∙ drop-length xs in
+    (omega (n),
+      λ d k. ap (λ z. level k d z known.new-outer.result) known.new-cur.ensures.value
+        ∙ ap (level k d []) known.new-outer.ensures.value ∙ level-empty k d ∙ sym (ap (hit k d) dnil),
+      λ p. ap (change p) dnil)
+
+pub unique-loop-i-preserved {𝓁} : unique-loop-i-preserved-goal {𝓁}
+unique-loop-i-preserved known =
+    let xs = known.args.xs.now in
+    let i = known.i.result in
+    let t = known.element-xs.value in
+    let old = known.loop-i.invariant in
+    let cur = known.loop-i.cur in
+    let outer = known.loop-i.outer in
+    let li : known.loop-i.i ≡ i + 1 = omega (known.i.is, known.loop-i-test.is) in
+    let s = drop (i + 1) xs in
+    let lvl : Lvl s cur outer = λ d k. old.1 d k ∙ ap (λ z. hit k d (drop z xs)) li in
+    let clr : Clear s = λ p. ap (λ z. change p (drop z xs)) (sym li) ∙ old.2 p in
+    let here : drop i xs ≡ t ∷ s = drop_next xs i known.element-xs.is in
+    let bound : i ≤ length xs = omega (li, old.0) in
+    let fin : (l : Lvl (t ∷ s) known.if-closes.cur known.if-closes.outer) → patch (t ∷ s) ≡ None
+        → (i ≤ length xs) × ((d : ℕ) (k : List ℕ) → level k d known.if-closes.cur known.if-closes.outer ≡ hit k d (drop i xs))
+          × Clear (drop i xs) =
+        λ l p. (bound, λ d k. l d k ∙ ap (hit k d) (sym here), λ q. ap (change q) here ∙ clear-step t s p clr q) in
+    elim known.if-closes.branch [
+      | inl w1 ↦
+          let c : closes t.0 ≡ true = sym known.closes.ensures.value ∙ w1.if-closes.is in
+          fin (lv-close t s cur known.if-closes.cur outer known.if-closes.outer c
+                (w1.cur-is ∙ w1.new-cur-then-closes.ensures.value) (w1.outer-is ∙ w1.push.ensures.value) lvl)
+            (pn-tag t s (grind (c)))
+      | inr w1 ↦
+          let nc : closes t.0 ≡ false = sym known.closes.ensures.value ∙ w1.if-closes.is in
+          elim w1.if-opens.branch [
+            | inl w2 ↦
+                let o : opens t.0 ≡ true = sym w1.opens.ensures.value ∙ w2.if-opens.is in
+                let eo = w1.outer-is ∙ w2.outer-is ∙ w2.pop.ensures.rest in
+                let p = pn-tag t s (grind (o)) in
+                elim w2.match-pop.branch [
+                  | inl w3 ↦
+                      let g = sym w2.pop.ensures.last ∙ w3.in-Some.is in
+                      fin (lv-eq (t ∷ s) w3.in-Some.field-0 known.if-closes.cur known.if-closes.outer known.if-closes.outer
+                            (lv-open t s cur w3.in-Some.field-0 outer known.if-closes.outer o g eo lvl)
+                            (w1.cur-is ∙ w2.cur-is ∙ w3.cur-is) refl) p
+                  | inr w3 ↦
+                      let n = w2.pop.ensures.some w3.in-None.is in
+                      fin (lv-open-none t s cur known.if-closes.cur outer known.if-closes.outer o n
+                            (w1.cur-is ∙ w2.cur-is ∙ w3.cur-is ∙ w3.new-cur-in-None.ensures.value) eo lvl) p
+                ]
+            | inr w2 ↦
+                let no : opens t.0 ≡ false = sym w1.opens.ensures.value ∙ w2.if-opens.is in
+                let eo = w1.outer-is ∙ w2.outer-is in
+                elim w2.if-t-eq44.branch [
+                  | inl w3 ↦
+                      let cm : eqb t.0 44 ≡ true = grind (w3.if-t-eq44.is) in
+                      let p = pn-tag t s (grind (w3.if-t-eq44.is)) in
+                      elim w3.after-if-len-gt2.branch [
+                        | inl w4 ↦
+                            let a = w4.element-xs-2.value in
+                            let b = w4.element-xs-3.value in
+                            let ds : s ≡ a ∷ b ∷ drop (i + 1 + 1 + 1) xs =
+                                drop_next xs (i + 1) w4.element-xs-2.is
+                                  ∙ ap (λ z. a ∷ z) (drop_next xs (i + 1 + 1) (ap (get_elem? xs) (omega) ∙ w4.element-xs-3.is)) in
+                            fin (lv-eq (t ∷ s) w4.borrow-insert.new known.if-closes.cur outer known.if-closes.outer
+                                  (lv-comma-add t a b s (drop (i + 1 + 1 + 1) xs) cur w4.borrow-insert.new outer w4.to_vec.result
+                                    cm ds w4.if-xs-eq34.is w4.if-xs-eq58.is
+                                    (equal_clones _ _ w4.to_vec.ensures.value ∙ w4.as_slice.ensures.value)
+                                    w4.insert.ensures.value.1.0.0.ascends w4.insert.ensures.value.1.1 lvl)
+                                  (w1.cur-is ∙ w2.cur-is ∙ w3.cur-is ∙ w4.cur-is) eo) p
+                        | inr w4 ↦
+                            let m : (k : List ℕ) → matches k s ≡ false = elim w4.not-then-len-gt2.branch [
+                              | inl w5 ↦ λ k. matches-short k s (grind (lengths, w5.if-len-gt2.is, w3.len.ensures.value))
+                              | inr (inl w5) ↦ λ k.
+                                  ap (matches k) (drop_next xs (i + 1) w5.element-xs-2.is)
+                                    ∙ matches-not-key k w5.element-xs-2.value (drop (i + 1 + 1) xs) w5.if-xs-eq34.is
+                              | inr (inr w5) ↦ λ k.
+                                  let a = w5.element-xs-2.value in
+                                  let b = w5.element-xs-3.value in
+                                  let ds : s ≡ a ∷ b ∷ drop (i + 1 + 1 + 1) xs =
+                                      drop_next xs (i + 1) w5.element-xs-2.is
+                                        ∙ ap (λ z. a ∷ z) (drop_next xs (i + 1 + 1) (ap (get_elem? xs) (omega) ∙ w5.element-xs-3.is)) in
+                                  ap (matches k) ds ∙ matches-tag k a b (drop (i + 1 + 1 + 1) xs) (grind (w5.if-xs-eq34.is, w5.if-xs-eq58.is))
+                            ] in
+                            fin (lv-eq (t ∷ s) cur known.if-closes.cur outer known.if-closes.outer
+                                  (lv-comma-skip t s cur outer cm m lvl) (w1.cur-is ∙ w2.cur-is ∙ w3.cur-is ∙ w4.cur-is) eo) p
+                      ]
+                  | inr w3 ↦
+                      let nm : eqb t.0 44 ≡ false = grind (w3.if-t-eq44.is) in
+                      let l = lv-eq (t ∷ s) cur known.if-closes.cur outer known.if-closes.outer
+                          (lv-other t s cur outer no nc nm lvl) (w1.cur-is ∙ w2.cur-is ∙ w3.cur-is) eo in
+                      elim w3.after-if-t-eq34.branch [
+                        | inl w4 ↦
+                            let u = w4.element-xs-2.value in
+                            let ds : s ≡ u ∷ drop (i + 1 + 1) xs = drop_next xs (i + 1) w4.element-xs-2.is in
+                            let lu : Lvl (u ∷ drop (i + 1 + 1) xs) cur outer = λ d k. lvl d k ∙ ap (hit k d) ds in
+                            let miss = sym w4.contains.ensures.value ∙ w4.if-contains.is in
+                            fin l (ap (λ z. patch (t ∷ z)) ds
+                              ∙ pn-miss t u (drop (i + 1 + 1) xs) cur outer w4.if-xs-eq58-then-len-gt1.is lu miss)
+                        | inr w4 ↦ elim w4.not-then-t-eq34.branch [
+                            | inl w5 ↦ fin l (pn-tag t s (grind (w5.if-t-eq34.is)))
+                            | inr (inl w5) ↦
+                                let e : s ≡ [] = drop_of_length-le xs (omega (w5.if-len-gt1.is, w5.len-then-t-eq34.ensures.value)) in
+                                fin l (ap (λ z. patch (t ∷ z)) e ∙ patch-short t)
+                            | inr (inr w5) ↦
+                                let u = w5.element-xs-2.value in
+                                let ds : s ≡ u ∷ drop (i + 1 + 1) xs = drop_next xs (i + 1) w5.element-xs-2.is in
+                                fin l (ap (λ z. patch (t ∷ z)) ds
+                                  ∙ patch-tag t u (drop (i + 1 + 1) xs) (grind (w5.if-xs-eq58-then-len-gt1.is)))
+                          ]
+                      ]
+                ]
+          ]
+    ]
+
+pub value-returns-then-is_plain {𝓁} : value-returns-then-is_plain-goal {𝓁}
+value-returns-then-is_plain known n e =
+    let t = known.in_ok-t.field-0.0.now in
+    let xs = known.args.xs.now in
+    let one : n ≡ 1 = sym (cc only (e)) in
+    let shape : xs ≡ t ∷ known.in_ok-t.field-0.1.now = grind_qf (known.split_first-t.ensures.value, known.in_ok-t.is) in
+    let key : known.to_vec.result ≡ t.1 = equal_clones _ _ known.to_vec.ensures.value ∙ known.as_slice.ensures.value in
+    (atom t.0 t.1, sym known.is_plain.ensures.value ∙ known.if-is_plain.is,
+      ap (λ m. take m xs) one ∙ ap (take 1) shape,
+      known.push.ensures.value ∙ ap (λ z. known.args.out.old ++ [ (t.0, z) ]) key)
+
+pub value-returns-then-t-eq91 {𝓁} : value-returns-then-t-eq91-goal {𝓁}
+value-returns-then-t-eq91 known n e =
+    let a = known.array.ensures.value n e in (arr a.0, a.1, a.2, a.3)
+
+pub value-returns-then-t-eq123 {𝓁} : value-returns-then-t-eq123-goal {𝓁}
+value-returns-then-t-eq123 known n e =
+    let a = known.object.ensures.value n e in (obj a.0, a.1, a.2, a.3)
+
+pub take-two : (xs : Tape) (a b : Token) → get_elem? xs 0 ≡ Some a → get_elem? xs 1 ≡ Some b → take 2 xs ≡ [ a, b ]
+take-two xs a b ea eb = take_next xs 1 eb ∙ ap (λ z. z ++ [ b ]) (take_next xs 0 ea)
+
+pub array-returns-then-is_mark {𝓁} : array-returns-then-is_mark-goal {𝓁}
+array-returns-then-is_mark known n e =
+    let xs = known.args.xs.now in
+    let two : n ≡ 2 = sym (cc only (e)) in
+    let m0 : known.element-xs.value ≡ mark 91 = known.is_mark.ensures.value known.if-not-is_mark.is in
+    let m1 : known.element-xs-2.value ≡ mark 93 = known.is_mark-2.ensures.value known.if-is_mark.is in
+    (enil, refl,
+      ap (λ m. take m xs) two ∙ take-two xs _ _ known.element-xs.is known.element-xs-2.is ∙ grind (m0, m1),
+      known.push-then-is_mark.ensures.value ∙ ap (λ z. z ++ [ known.mark_of-then-is_mark.result ]) known.push.ensures.value
+        ∙ grind (known.mark_of.ensures.value, known.mark_of-then-is_mark.ensures.value, append_assoc))
+
+pub array-loop-at-init {𝓁} : array-loop-at-init-goal {𝓁}
+array-loop-at-init known =
+    let xs = known.args.xs.now in
+    let n = known.in_ok-value.field-0 in
+    let got = known.value.ensures.value n known.in_ok-value.is in
+    let within = known.value.ensures.within n known.in_ok-value.is in
+    let rest : known.split_at.result.1.now ≡ drop 1 xs = known.split_at.ensures.rest in
+    let m0 : known.element-xs.value ≡ mark 91 = known.is_mark.ensures.value known.if-not-is_mark.is in
+    let at : known.at.result ≡ 1 + n = known.at.is in
+    let first : take 1 xs ≡ [ mark 91 ] = take_next xs 0 known.element-xs.is ∙ ap (λ z. [ z ]) m0 in
+    let body : take n (drop 1 xs) ≡ flat got.0 = ap (take n) (sym rest) ∙ got.2 in
+    (got.0, enil, grind (got.1), omega (at),
+      omega (at, within, ap length rest, lengths, known.len.ensures.value, known.if-len-lt2.is),
+      ap (λ m. take m xs) at ∙ take-add 1 n xs ∙ ap (λ z. z ++ take n (drop 1 xs)) first
+        ∙ ap (λ z. [ mark 91 ] ++ z) (body ∙ sym (append-nil (flat got.0))),
+      got.3 ∙ ap (λ z. z ++ flat (canon got.0)) (known.push.ensures.value ∙ ap (λ z. known.args.out.old ++ [ z ]) known.mark_of.ensures.value)
+        ∙ append_assoc known.args.out.old [ mark 91 ] (flat (canon got.0))
+        ∙ ap (λ z. known.args.out.old ++ (mark 91 ∷ z)) (sym (append-nil (flat (canon got.0)))))
+
+pub array-returns-then-is_mark-2 {𝓁} : array-returns-then-is_mark-2-goal {𝓁}
+array-returns-then-is_mark-2 known n e =
+    let xs = known.args.xs.now in
+    let inv = known.loop-at.invariant in
+    let at = known.loop-at.at in
+    let next : n ≡ at + 1 = sym (cc only (e)) in
+    let m3 : known.element-xs-3.value ≡ mark 93 = known.is_mark-3.ensures.value known.if-is_mark-2.is in
+    (econs inv.0 inv.1, inv.2,
+      ap (λ m. take m xs) next ∙ take_next xs at known.element-xs-3.is
+        ∙ ap (λ z. z ++ [ known.element-xs-3.value ]) inv.5 ∙ ap (λ z. (mark 91 ∷ items (econs inv.0 inv.1)) ++ [ z ]) m3,
+      known.push-then-is_mark-2.ensures.value
+        ∙ ap (λ z. known.loop-at.out ++ [ z ]) known.mark_of-then-is_mark-2.ensures.value
+        ∙ ap (λ z. z ++ [ mark 93 ]) inv.6
+        ∙ append_assoc known.args.out.old (mark 91 ∷ items (canone (econs inv.0 inv.1))) [ mark 93 ])
+
+pub array-loop-at-preserved {𝓁} : array-loop-at-preserved-goal {𝓁}
+array-loop-at-preserved known =
+    let xs = known.args.xs.now in
+    let inv = known.loop-at.invariant in
+    let at = known.loop-at.at in
+    let n2 = known.in_ok-value-2.field-0 in
+    let got = known.value-2.ensures.value n2 known.in_ok-value-2.is in
+    let v = got.0 in
+    let within = known.value-2.ensures.within n2 known.in_ok-value-2.is in
+    let rest : known.split_at-2.result.1.now ≡ drop known.at-2.result xs = known.split_at-2.ensures.rest in
+    let m44 : known.element-xs-3.value ≡ mark 44 = known.is_mark-4.ensures.value known.if-not-is_mark-2.is in
+    let a2 : known.at-2.result ≡ at + 1 = known.at-2.is in
+    let a3 : known.at-3.result ≡ known.at-2.result + n2 = known.at-3.is in
+    let below : at < length xs = omega (known.if-at-len.is, known.len-2.ensures.value) in
+    let comma : take known.at-2.result xs ≡ (mark 91 ∷ items (econs inv.0 inv.1)) ++ [ mark 44 ] =
+        ap (λ m. take m xs) a2 ∙ take_next xs at known.element-xs-3.is
+          ∙ ap (λ z. z ++ [ known.element-xs-3.value ]) inv.5 ∙ ap (λ z. (mark 91 ∷ items (econs inv.0 inv.1)) ++ [ z ]) m44 in
+    let body : take n2 (drop known.at-2.result xs) ≡ flat v = ap (take n2) (sym rest) ∙ got.2 in
+    let grown : items (econs inv.0 (esnoc inv.1 v)) ≡ items (econs inv.0 inv.1) ++ (mark 44 ∷ flat v) = items-esnoc inv.0 inv.1 v in
+    let cgrown : items (canone (econs inv.0 (esnoc inv.1 v)))
+        ≡ items (econs (canon inv.0) (canone inv.1)) ++ (mark 44 ∷ flat (canon v)) =
+        ap (λ z. items (econs (canon inv.0) z)) (canone-esnoc inv.1 v) ∙ items-esnoc (canon inv.0) (canone inv.1) (canon v) in
+    (inv.0, esnoc inv.1 v, grind (inv.2, wfe-esnoc inv.1 v, got.1), omega (a3, a2),
+      omega (a3, a2, within, ap length rest, lengths, below),
+      ap (λ m. take m xs) a3 ∙ take-add known.at-2.result n2 xs ∙ ap (λ z. z ++ take n2 (drop known.at-2.result xs)) comma
+        ∙ ap (λ z. ((mark 91 ∷ items (econs inv.0 inv.1)) ++ [ mark 44 ]) ++ z) body
+        ∙ grind (append_assoc) ∙ ap (λ z. mark 91 ∷ z) (sym grown),
+      got.3 ∙ ap (λ z. z ++ flat (canon v)) (known.push-2.ensures.value ∙ ap (λ z. known.loop-at.out ++ [ z ]) known.mark_of-2.ensures.value)
+        ∙ ap (λ z. (z ++ [ mark 44 ]) ++ flat (canon v)) inv.6
+        ∙ grind (append_assoc) ∙ ap (λ z. known.args.out.old ++ (mark 91 ∷ z)) (sym cgrown))
+
+pub member-in_bounds-value {𝓁} : member-in_bounds-value-goal {𝓁}
+member-in_bounds-value known =
+    let key = known.to_vec-key.result in
+    let i = known.in-Some.field-0.now in
+    let seen : found key known.args.index.old ≡ Some i = grind_qf only (known.get.ensures.value, known.in-Some.is) in
+    let at : place key known.args.kept.old ≡ Some i = sym (known.requires.unnamed-2 key) ∙ seen in
+    grind (place-below key known.args.kept.old i at, known.deref_mut.ensures.before)
+
+pub member-returns {𝓁} : member-returns-goal {𝓁}
+member-returns known name =
+    let key = known.to_vec-key.result in
+    let old = known.args.kept.old in
+    let buf = known.borrow-value.new in
+    elim known.match-get.branch [
+      | inl way ↦
+          let i = way.in-Some.field-0.now in
+          let seen : found key known.args.index.old ≡ Some i = grind_qf only (known.get.ensures.value, way.in-Some.is) in
+          let at : place key old ≡ Some i = sym (known.requires.unnamed-2 key) ∙ seen in
+          let kept : known.args.kept.new ≡ set old i (key, buf) =
+              grind (way.deref_mut.ensures.after, way.deref_mut.ensures.before, way.end-value) in
+          ap (found name) way.end-index ∙ known.requires.unnamed-2 name ∙ sym (place-set key buf old i at name)
+            ∙ ap (place name) (sym kept)
+      | inr way ↦
+          let seen : found key known.args.index.old ≡ None = grind_qf only (known.get.ensures.value, way.in-None.is) in
+          let at : place key old ≡ None = sym (known.requires.unnamed-2 key) ∙ seen in
+          let key2 : way.to_vec.result ≡ key = equal_clones _ _ way.to_vec.ensures.value ∙ way.as_slice-in-None.ensures.value in
+          let ins = way.insert.ensures.value.1 in
+          let len : way.len-in-None.result ≡ length old = way.len-in-None.ensures.value in
+          let idx : found name known.args.index.new ≡ cond (list_eq eqb key name) (Some (length old)) (found name known.args.index.old) =
+              ap (found name) ins.1 ∙ found-ins way.to_vec.result way.len-in-None.result known.args.index.old name ins.0.0.ascends
+                ∙ grind (key2, len) in
+          idx ∙ ap (λ z. cond (list_eq eqb key name) (Some (length old)) z) (known.requires.unnamed-2 name)
+            ∙ sym (place-snoc key buf old at name) ∙ ap (place name) (sym way.push.ensures.value)
+    ]
+
+pub member-returns-clause-unnamed-2 {𝓁} : member-returns-clause-unnamed-2-goal {𝓁}
+member-returns-clause-unnamed-2 known n e =
+    let xs = known.args.xs.now in
+    let key = known.to_vec-key.result in
+    let old = known.args.kept.old in
+    let n1 = known.in_ok-n.field-0 in
+    let got = known.value-n.ensures.value n1 known.in_ok-n.is in
+    let v = got.0 in
+    let sum : n ≡ n1 + 2 = sym (cc only (e)) in
+    let k1 : key ≡ known.element-xs.value.1 = equal_clones _ _ known.to_vec-key.ensures.value ∙ known.as_slice.ensures.value in
+    let m1 : known.element-xs-2.value ≡ mark 58 = known.is_mark.ensures.value known.if-not-is_mark.is in
+    let head : take 2 xs ≡ [ (34, key), mark 58 ] =
+        take-two xs _ _ known.element-xs.is known.element-xs-2.is ∙ grind (m1, k1, known.if-xs-ne34.is) in
+    let body : take n1 (drop 2 xs) ≡ flat v = ap (take n1) (sym known.split_at.ensures.rest) ∙ got.2 in
+    let buf : known.borrow-value.new ≡ flat (canon v) = got.3 ∙ ap (λ z. z ++ flat (canon v)) known.new-buf.ensures.value in
+    let kept : known.args.kept.new ≡ putl key (flat (canon v)) old = elim known.match-get.branch [
+      | inl way ↦
+          let i = way.in-Some.field-0.now in
+          let seen : found key known.args.index.old ≡ Some i = grind_qf only (known.get.ensures.value, way.in-Some.is) in
+          let at : place key old ≡ Some i = sym (known.requires.unnamed-2 key) ∙ seen in
+          grind (way.deref_mut.ensures.after, way.deref_mut.ensures.before, way.end-value, buf)
+            ∙ sym (putl-at key (flat (canon v)) old i at)
+      | inr way ↦
+          let seen : found key known.args.index.old ≡ None = grind_qf only (known.get.ensures.value, way.in-None.is) in
+          let at : place key old ≡ None = sym (known.requires.unnamed-2 key) ∙ seen in
+          way.push.ensures.value ∙ ap (λ z. old ++ [ (key, z) ]) buf ∙ sym (putl-none key (flat (canon v)) old at)
+    ] in
+    (key, v, got.1,
+      ap (λ m. take m xs) (sum ∙ omega) ∙ take-add 2 n1 xs ∙ ap (λ z. z ++ take n1 (drop 2 xs)) head
+        ∙ ap (λ z. [ (34, key), mark 58 ] ++ z) body,
+      kept)
+
+pub object-returns-then-is_mark {𝓁} : object-returns-then-is_mark-goal {𝓁}
+object-returns-then-is_mark known n e =
+    let xs = known.args.xs.now in
+    let two : n ≡ 2 = sym (cc only (e)) in
+    let m0 : known.element-xs.value ≡ mark 123 = known.is_mark.ensures.value known.if-not-is_mark.is in
+    let m1 : known.element-xs-2.value ≡ mark 125 = known.is_mark-2.ensures.value known.if-is_mark.is in
+    (mnil, refl,
+      ap (λ m. take m xs) two ∙ take-two xs _ _ known.element-xs.is known.element-xs-2.is ∙ grind (m0, m1),
+      known.push-then-is_mark.ensures.value ∙ ap (λ z. z ++ [ known.mark_of-then-is_mark.result ]) known.push.ensures.value
+        ∙ grind (known.mark_of.ensures.value, known.mark_of-then-is_mark.ensures.value, append_assoc))
+
+pub object-loop-at-init {𝓁} : object-loop-at-init-goal {𝓁}
+object-loop-at-init known =
+    let xs = known.args.xs.now in
+    let n = known.in_ok-member.field-0 in
+    let got = known.member.ensures.unnamed-2 n known.in_ok-member.is in
+    let within = known.member.ensures.within n known.in_ok-member.is in
+    let rest : known.split_at.result.1.now ≡ drop 1 xs = known.split_at.ensures.rest in
+    let m0 : known.element-xs.value ≡ mark 123 = known.is_mark.ensures.value known.if-not-is_mark.is in
+    let at : known.at.result ≡ 1 + n = known.at.is in
+    let first : take 1 xs ≡ [ mark 123 ] = take_next xs 0 known.element-xs.is ∙ ap (λ z. [ z ]) m0 in
+    let body : take n (drop 1 xs) ≡ (34, got.0) ∷ mark 58 ∷ flat got.1 = ap (take n) (sym rest) ∙ got.3 in
+    (got.0, got.1, mnil, grind (got.2), omega (at),
+      omega (at, within, ap length rest, lengths, known.len.ensures.value, known.if-len-lt2.is),
+      ap (λ m. take m xs) at ∙ take-add 1 n xs ∙ ap (λ z. z ++ take n (drop 1 xs)) first
+        ∙ ap (λ z. [ mark 123 ] ++ z) (body ∙ grind (append-nil)),
+      got.4 ∙ ap (putl got.0 (flat (canon got.1))) known.new-kept.ensures.value,
+      known.member.ensures.value)
+
+pub object-loop-at-preserved {𝓁} : object-loop-at-preserved-goal {𝓁}
+object-loop-at-preserved known =
+    let xs = known.args.xs.now in
+    let inv = known.loop-at.invariant in
+    let at = known.loop-at.at in
+    let n2 = known.in_ok-member-2.field-0 in
+    let got = known.member-2.ensures.unnamed-2 n2 known.in_ok-member-2.is in
+    let k = got.0 in
+    let v = got.1 in
+    let within = known.member-2.ensures.within n2 known.in_ok-member-2.is in
+    let rest : known.split_at-2.result.1.now ≡ drop known.at-2.result xs = known.split_at-2.ensures.rest in
+    let m44 : known.element-xs-3.value ≡ mark 44 = known.is_mark-4.ensures.value known.if-not-is_mark-2.is in
+    let a2 : known.at-2.result ≡ at + 1 = known.at-2.is in
+    let a3 : known.at-3.result ≡ known.at-2.result + n2 = known.at-3.is in
+    let below : at < length xs = omega (known.if-at-len.is, known.len-2.ensures.value) in
+    let ms = mcons inv.0 inv.1 inv.2 in
+    let comma : take known.at-2.result xs ≡ (mark 123 ∷ fields ms) ++ [ mark 44 ] =
+        ap (λ m. take m xs) a2 ∙ take_next xs at known.element-xs-3.is
+          ∙ ap (λ z. z ++ [ known.element-xs-3.value ]) inv.6 ∙ ap (λ z. (mark 123 ∷ fields ms) ++ [ z ]) m44 in
+    let body : take n2 (drop known.at-2.result xs) ≡ (34, k) ∷ mark 58 ∷ flat v = ap (take n2) (sym rest) ∙ got.3 in
+    let grown = fields-snoc inv.0 inv.1 inv.2 k v in
+    let kept : known.borrow-member-3.new ≡ shown (dedup mnil (canonm (mapp ms (mcons k v mnil)))) =
+        got.4 ∙ ap (putl k (flat (canon v))) inv.7 ∙ sym (shown-put k (canon v) (dedup mnil (canonm ms)))
+          ∙ ap shown (sym (dedup-snoc ms k v)) in
+    (inv.0, inv.1, mapp inv.2 (mcons k v mnil), grind (inv.3, wfm-mapp inv.2 (mcons k v mnil), got.2), omega (a3, a2),
+      omega (a3, a2, within, ap length rest, lengths, below),
+      ap (λ m. take m xs) a3 ∙ take-add known.at-2.result n2 xs ∙ ap (λ z. z ++ take n2 (drop known.at-2.result xs)) comma
+        ∙ ap (λ z. ((mark 123 ∷ fields ms) ++ [ mark 44 ]) ++ z) body
+        ∙ grind (append_assoc) ∙ ap (λ z. mark 123 ∷ z) (sym grown),
+      kept,
+      known.member-2.ensures.value)
+
+pub object-returns {𝓁} : object-returns-goal {𝓁}
+object-returns known n e =
+    let xs = known.args.xs.now in
+    let inv = known.loop-at.invariant in
+    let at = known.loop-at.at in
+    let ms = mcons inv.0 inv.1 inv.2 in
+    let next : n ≡ at + 1 = sym (cc only (e)) in
+    let m3 : known.element-xs-3.value ≡ mark 125 = known.is_mark-3.ensures.value known.if-is_mark-2.is in
+    let done : known.loop-m.m-iterator ≡ [] = grind (known.next.ensures.value, known.in-None.is) in
+    let loop = known.loop-m.invariant in
+    let d = dedup mnil (canonm ms) in
+    (ms, inv.3,
+      ap (λ m. take m xs) next ∙ take_next xs at known.element-xs-3.is
+        ∙ ap (λ z. z ++ [ known.element-xs-3.value ]) inv.6 ∙ ap (λ z. (mark 123 ∷ fields ms) ++ [ z ]) m3,
+      known.push-8.ensures.value ∙ ap (λ z. known.loop-m.out ++ [ z ]) known.mark_of-6.ensures.value
+        ∙ ap (λ z. z ++ [ mark 125 ]) (sym (append-nil known.loop-m.out) ∙ ap (λ z. known.loop-m.out ++ emitted z) (sym done) ∙ loop)
+        ∙ ap (λ z. (known.args.out.old ++ (mark 123 ∷ emit z)) ++ [ mark 125 ]) inv.7
+        ∙ ap (λ z. (known.args.out.old ++ (mark 123 ∷ z)) ++ [ mark 125 ]) (emit-shown d)
+        ∙ append_assoc known.args.out.old (mark 123 ∷ fields d) [ mark 125 ])
+
+pub normalize-returns-then-n-len {𝓁} : normalize-returns-then-n-len-goal {𝓁}
+normalize-returns-then-n-len known =
+    let xs = known.deref-2.result.now in
+    let same : xs ≡ known.args.tokens = grind (known.deref-2.ensures.value) in
+    let n = known.in-Some.field-0 in
+    let got = known.value.ensures.value n known.in-Some.is in
+    let all : n ≡ length xs = known.if-n-len.is ∙ known.len.ensures.value ∙ ap length (sym same) in
+    let whole : xs ≡ flat got.0 = sym (take-length xs) ∙ ap (λ m. take m xs) (sym all) ∙ got.2 in
+    let out : known.borrow-value.new ≡ flat (canon got.0) = got.3 ∙ ap (λ z. z ++ flat (canon got.0)) known.new-out.ensures.value in
+    sym (ap normalize (sym same ∙ whole) ∙ normal-flat got.0 got.1 ∙ ap Some (sym out))
